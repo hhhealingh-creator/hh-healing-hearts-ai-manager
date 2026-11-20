@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200" role="img" aria-label="HH Healing Hearts Inc. logo">
+  <defs>
+    <linearGradient id="g" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#2D6A4F"/>
+      <stop offset="1" stop-color="#1B4332"/>
+    </linearGradient>
+  </defs>
+  <circle cx="100" cy="100" r="96" fill="#FAF3E0"/>
+  <path d="M100 168s-56-33-56-78a30 30 0 0 1 56-15 30 30 0 0 1 56 15c0 45-56 78-56 78z"
+        fill="url(#g)" stroke="#1B4332" stroke-width="3"/>
+  <text x="100" y="108" text-anchor="middle" font-family="Georgia, serif"
+        font-size="46" font-weight="700" fill="#FAF3E0" letter-spacing="2">HH</text>
+  <path d="M60 148q40 14 80 0" fill="none" stroke="#B23A2E" stroke-width="4" stroke-linecap="round"/>
+</svg>
