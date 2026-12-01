@@ -13,6 +13,153 @@ interface Account {
     status: string; followers: number; publishing_enabled: boolean; last_synced_at: string | null;
 }
 
+/* ------------------------------------------------------------------ */
+/*  Shared presentational helpers — kept in sync with Dashboard.tsx   */
+/*  (extract to src/components/ui.tsx and import from both, ideally). */
+/* ------------------------------------------------------------------ */
+
+const STATUS_COLORS: Record<string, { color: string; soft: string }> = {
+    connected: { color: "#059669", soft: "rgba(5,150,105,.12)" },
+    configured: { color: "#059669", soft: "rgba(5,150,105,.12)" },
+    enabled: { color: "#059669", soft: "rgba(5,150,105,.12)" },
+    active: { color: "#059669", soft: "rgba(5,150,105,.12)" },
+    synced: { color: "#059669", soft: "rgba(5,150,105,.12)" },
+    scheduled: { color: "#2563eb", soft: "rgba(37,99,235,.12)" },
+    pending: { color: "#d97706", soft: "rgba(217,119,6,.14)" },
+    paused: { color: "#d97706", soft: "rgba(217,119,6,.14)" },
+    draft: { color: "#6b7280", soft: "rgba(107,114,128,.14)" },
+    disabled: { color: "#6b7280", soft: "rgba(107,114,128,.14)" },
+    disconnected: { color: "#6b7280", soft: "rgba(107,114,128,.14)" },
+    failed: { color: "#dc2626", soft: "rgba(220,38,38,.12)" },
+    error: { color: "#dc2626", soft: "rgba(220,38,38,.12)" },
+};
+
+const DEFAULT_STATUS = { color: "#6b7280", soft: "rgba(107,114,128,.14)" };
+const statusColor = (s: string) => STATUS_COLORS[(s || "").toLowerCase()] ?? DEFAULT_STATUS;
+
+function IconBadge({ icon, color, soft, size = 40 }: { icon: string; color: string; soft: string; size?: number }) {
+    return (
+        <span
+            aria-hidden="true"
+            style={{
+                width: size,
+                height: size,
+                borderRadius: Math.round(size * 0.3),
+                background: soft,
+                color,
+                display: "inline-flex",
+                alignItems: "center",
+                justifyContent: "center",
+                fontSize: size * 0.46,
+                flex: "0 0 auto",
+            }}
+        >
+            <i className={`bi ${icon}`} />
+        </span>
+    );
+}
+
+function StatusPill({ status }: { status: string }) {
+    const c = statusColor(status);
+    return (
+        <span
+            className="pill"
+            style={{
+                color: c.color,
+                background: c.soft,
+                border: `1px solid ${c.color}33`,
+                fontWeight: 600,
+                display: "inline-flex",
+                alignItems: "center",
+                gap: ".3rem",
+            }}
+        >
+            <i className="bi bi-circle-fill" style={{ fontSize: ".45rem" }} aria-hidden="true" />
+            {status}
+        </span>
+    );
+}
+
+function CardTitle({ icon, color, soft, children }: { icon: string; color: string; soft: string; children: React.ReactNode }) {
+    return (
+        <h3 style={{ display: "flex", alignItems: "center", gap: ".55rem", margin: 0 }}>
+            <IconBadge icon={icon} color={color} soft={soft} size={28} />
+            {children}
+        </h3>
+    );
+}
+
+function Switch({
+    checked,
+    onChange,
+    disabled,
+    label,
+}: {
+    checked: boolean;
+    onChange: () => void;
+    disabled?: boolean;
+    label: string;
+}) {
+    return (
+        <button
+            type="button"
+            role="switch"
+            aria-checked={checked}
+            aria-label={label}
+            disabled={disabled}
+            onClick={onChange}
+            style={{
+                width: 38,
+                height: 22,
+                borderRadius: 11,
+                background: checked ? "#059669" : "var(--line)",
+                border: "none",
+                position: "relative",
+                cursor: disabled ? "not-allowed" : "pointer",
+                transition: "background .2s",
+                padding: 0,
+                flex: "0 0 auto",
+                opacity: disabled ? 0.6 : 1,
+            }}
+        >
+            <span
+                style={{
+                    position: "absolute",
+                    top: 2,
+                    left: checked ? 18 : 2,
+                    width: 18,
+                    height: 18,
+                    borderRadius: "50%",
+                    background: "#fff",
+                    transition: "left .2s",
+                    boxShadow: "0 1px 3px rgba(0,0,0,.2)",
+                }}
+            />
+        </button>
+    );
+}
+
+/* ------------------------------------------------------------------ */
+/*  Platform config                                                    */
+/* ------------------------------------------------------------------ */
+
+const PLATFORM_META: Record<string, { icon: string; color: string; soft: string; label: string }> = {
+    facebook: { icon: "bi-facebook", color: "#1877f2", soft: "rgba(24,119,242,.12)", label: "Facebook" },
+    instagram: { icon: "bi-instagram", color: "#e1306c", soft: "rgba(225,48,108,.12)", label: "Instagram" },
+};
+
+const platformMeta = (p: string) =>
+    PLATFORM_META[(p || "").toLowerCase()] ?? {
+        icon: "bi-share-fill",
+        color: "#6b7280",
+        soft: "rgba(107,114,128,.14)",
+        label: p,
+    };
+
+/* ------------------------------------------------------------------ */
+/*  Component                                                          */
+/* ------------------------------------------------------------------ */
+
 export function Integrations() {
     const [status, setStatus] = useState<Status | null>(null);
     const [accounts, setAccounts] = useState<Account[] | null>(null);
@@ -26,8 +173,11 @@ export function Integrations() {
                 api.get<Status>("/integrations/status"),
                 api.get<Account[]>("/accounts"),
             ]);
-            setStatus(s); setAccounts(a);
-        } catch (e: any) { toast.push(e.error, "error"); }
+            setStatus(s);
+            setAccounts(a);
+        } catch (e: any) {
+            toast.push(e.error, "error");
+        }
     }
     useEffect(() => { load(); }, []);
 
@@ -38,7 +188,9 @@ export function Integrations() {
             await api.patch(`/accounts/${a.id}`, { publishing_enabled: !a.publishing_enabled });
             toast.push(`${a.handle} publishing ${!a.publishing_enabled ? "enabled" : "disabled"}`);
             load();
-        } catch (e: any) { toast.push(e.error, "error"); }
+        } catch (e: any) {
+            toast.push(e.error, "error");
+        }
     }
 
     async function fetchInsights() {
@@ -46,67 +198,205 @@ export function Integrations() {
         try {
             setInsights(await api.get("/integrations/meta/insights"));
             toast.push("Insights loaded");
-        } catch (e: any) { toast.push(e.error, "error"); }
-        finally { setBusy(false); }
+        } catch (e: any) {
+            toast.push(e.error, "error");
+        } finally {
+            setBusy(false);
+        }
     }
+
+    const metaRows = [
+        { key: "facebook" as const, label: "Facebook Page", connected: status.meta.facebook.connected, id: status.meta.facebook.pageId },
+        { key: "instagram" as const, label: "Instagram Business", connected: status.meta.instagram.connected, id: status.meta.instagram.businessId },
+    ];
 
     return (
         <>
+            {/* Integration cards ------------------------------------------------ */}
             <div className="grid cols-2">
+                {/* Meta ------------------------------------------------------ */}
                 <div className="card">
-                    <div className="card-header"><h3>Meta (Facebook & Instagram)</h3>
-                        <span className={`pill ${status.meta.connected ? "green" : "red"}`}>
-                            {status.meta.connected ? "connected" : "not configured"}
-                        </span>
+                    <div className="card-header">
+                        <CardTitle icon="bi-meta" color="#1d4ed8" soft="rgba(29,78,216,.12)">
+                            Meta
+                        </CardTitle>
+                        <StatusPill status={status.meta.connected ? "connected" : "disconnected"} />
                     </div>
-                    <div className="small muted">Configure in <code>.env</code>:</div>
-                    <ul className="small">
-                        <li>Facebook Page: {status.meta.facebook.connected ? "✓ connected" : "✗"} {status.meta.facebook.pageId ? `(${status.meta.facebook.pageId})` : ""}</li>
-                        <li>Instagram Business: {status.meta.instagram.connected ? "✓ connected" : "✗"} {status.meta.instagram.businessId ? `(${status.meta.instagram.businessId})` : ""}</li>
-                    </ul>
-                    <button className="btn-sm" onClick={fetchInsights} disabled={busy || !status.meta.connected}>
-                        {busy ? "Loading…" : "Pull live insights"}
-                    </button>
-                    {insights && <pre className="small" style={{ marginTop: "1rem", maxHeight: 220, overflow: "auto" }}>{JSON.stringify(insights, null, 2)}</pre>}
+
+                    {metaRows.map((p) => {
+                        const m = PLATFORM_META[p.key];
+                        return (
+                            <div
+                                key={p.key}
+                                className="row"
+                                style={{ padding: ".7rem 0", borderBottom: "1px solid var(--line)" }}
+                            >
+                                <IconBadge icon={m.icon} color={m.color} soft={m.soft} size={32} />
+                                <div>
+                                    <div style={{ fontWeight: 600 }}>{p.label}</div>
+                                    <div className="muted small">
+                                        {p.connected ? (p.id ? `ID: ${p.id}` : "Connected") : "Not connected"}
+                                    </div>
+                                </div>
+                                <div className="spacer" />
+                                <StatusPill status={p.connected ? "connected" : "disconnected"} />
+                            </div>
+                        );
+                    })}
+
+                    <div
+                        className="small muted"
+                        style={{
+                            marginTop: ".85rem",
+                            padding: ".6rem .75rem",
+                            background: "rgba(107,114,128,.06)",
+                            borderRadius: 8,
+                        }}
+                    >
+                        Configure credentials in <code>.env</code>
+                    </div>
+
+                    <div style={{ marginTop: ".85rem" }}>
+                        <button
+                            className="btn-sm"
+                            onClick={fetchInsights}
+                            disabled={busy || !status.meta.connected}
+                        >
+                            <i className="bi bi-cloud-download" style={{ marginRight: ".35rem" }} aria-hidden="true" />
+                            {busy ? "Loading…" : "Pull live insights"}
+                        </button>
+
+                        {insights && (
+                            <pre
+                                className="small"
+                                style={{
+                                    marginTop: "1rem",
+                                    maxHeight: 220,
+                                    overflow: "auto",
+                                    background: "rgba(107,114,128,.06)",
+                                    borderRadius: 8,
+                                    padding: ".75rem",
+                                }}
+                            >
+                                {JSON.stringify(insights, null, 2)}
+                            </pre>
+                        )}
+                    </div>
                 </div>
 
+                {/* LLM / model provider -------------------------------------- */}
                 <div className="card">
-                    <div className="card-header"><h3>LLM / Model provider</h3>
-                        <span className={`pill ${status.ai.configured ? "green" : "red"}`}>
-                            {status.ai.configured ? "configured" : "not configured"}
-                        </span>
+                    <div className="card-header">
+                        <CardTitle icon="bi-stars" color="#7c3aed" soft="rgba(124,58,237,.12)">
+                            AI model provider
+                        </CardTitle>
+                        <StatusPill status={status.ai.configured ? "configured" : "disconnected"} />
                     </div>
-                    <div className="small muted">
-                        {status.ai.configured
-                            ? `Model: ${status.ai.model}`
-                            : "Set AI_API_BASE_URL, AI_API_KEY and AI_MODEL in .env to enable AI features."}
+
+                    <div className="row" style={{ padding: ".7rem 0" }}>
+                        <IconBadge icon="bi-cpu" color="#7c3aed" soft="rgba(124,58,237,.12)" size={32} />
+                        <div>
+                            <div style={{ fontWeight: 600 }}>
+                                {status.ai.configured ? status.ai.model ?? "Model configured" : "No model configured"}
+                            </div>
+                            <div className="muted small">
+                                {status.ai.configured
+                                    ? "OpenAI provider is ready to serve AI features."
+                                    : "Set OPENAI_API_KEY in .env to enable AI features."}
+                            </div>
+                        </div>
                     </div>
+
+                    {!status.ai.configured && (
+                        <div
+                            className="small muted"
+                            style={{
+                                marginTop: ".5rem",
+                                padding: ".6rem .75rem",
+                                background: "rgba(107,114,128,.06)",
+                                borderRadius: 8,
+                            }}
+                        >
+                            Optional overrides: <code>OPENAI_MODEL</code>, <code>OPENAI_BASE_URL</code>
+                        </div>
+                    )}
                 </div>
             </div>
 
+            {/* Accounts --------------------------------------------------------- */}
             <div className="card mt-2">
-                <div className="card-header"><h3>Accounts</h3></div>
-                <table>
-                    <thead><tr><th>Account</th><th>Platform</th><th>Followers</th><th>Status</th><th>Publishing</th><th>Last synced</th></tr></thead>
-                    <tbody>
-                        {accounts.map((a) => (
-                            <tr key={a.id}>
-                                <td><strong>{a.name}</strong><div className="muted small">{a.handle}</div></td>
-                                <td><span className="tag">{a.platform}</span></td>
-                                <td>{a.followers.toLocaleString()}</td>
-                                <td><span className={`pill ${a.status === "connected" ? "green" : "red"}`}>{a.status}</span></td>
-                                <td>
-                                    <button className="btn-sm" onClick={() => togglePublish(a)}>
-                                        {a.publishing_enabled ? "Disable" : "Enable"}
-                                    </button>
-                                </td>
-                                <td className="muted small">
-                                    {a.last_synced_at ? new Date(a.last_synced_at).toLocaleString() : "—"}
-                                </td>
-                            </tr>
-                        ))}
-                    </tbody>
-                </table>
+                <div className="card-header">
+                    <CardTitle icon="bi-people-fill" color="#1d4ed8" soft="rgba(29,78,216,.12)">
+                        Accounts
+                    </CardTitle>
+                    <span className="small muted">{accounts.length} connected</span>
+                </div>
+
+                {accounts.length === 0 && (
+                    <div className="muted small" style={{ padding: "1.25rem 0" }}>
+                        No accounts connected yet.
+                    </div>
+                )}
+
+                {accounts.length > 0 && (
+                    <div style={{ overflowX: "auto" }}>
+                        <table>
+                            <thead>
+                                <tr>
+                                    <th>Account</th>
+                                    <th>Platform</th>
+                                    <th>Followers</th>
+                                    <th>Status</th>
+                                    <th>Publishing</th>
+                                    <th>Last synced</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                {accounts.map((a) => {
+                                    const m = platformMeta(a.platform);
+                                    return (
+                                        <tr key={a.id}>
+                                            <td>
+                                                <div className="row" style={{ gap: ".6rem" }}>
+                                                    <IconBadge icon={m.icon} color={m.color} soft={m.soft} size={32} />
+                                                    <div>
+                                                        <div style={{ fontWeight: 600 }}>{a.name}</div>
+                                                        <div className="muted small">{a.handle}</div>
+                                                    </div>
+                                                </div>
+                                            </td>
+                                            <td>
+                                                <span
+                                                    className="tag"
+                                                    style={{
+                                                        color: m.color,
+                                                        background: m.soft,
+                                                        border: `1px solid ${m.color}33`,
+                                                        fontWeight: 600,
+                                                    }}
+                                                >
+                                                    {m.label}
+                                                </span>
+                                            </td>
+                                            <td style={{ fontWeight: 600 }}>{a.followers.toLocaleString()}</td>
+                                            <td><StatusPill status={a.status} /></td>
+                                            <td>
+                                                <Switch
+                                                    checked={a.publishing_enabled}
+                                                    onChange={() => togglePublish(a)}
+                                                    label={`${a.publishing_enabled ? "Disable" : "Enable"} publishing for ${a.handle}`}
+                                                />
+                                            </td>
+                                            <td className="muted small">
+                                                {a.last_synced_at ? new Date(a.last_synced_at).toLocaleString() : "—"}
+                                            </td>
+                                        </tr>
+                                    );
+                                })}
+                            </tbody>
+                        </table>
+                    </div>
+                )}
             </div>
         </>
     );

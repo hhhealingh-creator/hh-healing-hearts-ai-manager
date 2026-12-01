@@ -1,66 +1,89 @@
-type ChatMsg = { role: "system" | "user" | "assistant"; content: string };
+import OpenAI from "openai";
+import type { ChatCompletionMessageParam } from "openai/resources/chat/completions";
 
-const AI_BASE = (process.env.AI_API_BASE_URL || "").replace(/\/$/, "");
-const AI_KEY = process.env.AI_API_KEY;
-const AI_MODEL = process.env.AI_MODEL || "gemma4:31b";
+const OPENAI_API_KEY = process.env.OPENAI_API_KEY;
+const OPENAI_MODEL = process.env.OPENAI_MODEL || "gpt-4o-mini";
+const OPENAI_BASE_URL = process.env.OPENAI_BASE_URL;
 
-export function aiEnabled() {
-    return Boolean(AI_BASE && AI_KEY);
-}
-
-async function chat(messages: ChatMsg[], temperature = 0.7): Promise<string> {
-    if (!aiEnabled()) throw new Error("AI provider not configured");
-    const res = await fetch(`${AI_BASE}/chat/completions`, {
-        method: "POST",
-        headers: {
-            "content-type": "application/json",
-            authorization: `Bearer ${AI_KEY}`,
-        },
-        body: JSON.stringify({ model: AI_MODEL, messages, temperature }),
+let client: OpenAI | null = null;
+if (OPENAI_API_KEY) {
+    client = new OpenAI({
+        apiKey: OPENAI_API_KEY,
+        ...(OPENAI_BASE_URL ? { baseURL: OPENAI_BASE_URL } : {}),
     });
-    const json = await res.json();
-    if (!res.ok) throw new Error(json?.error?.message || "AI provider error");
-    return json.choices?.[0]?.message?.content?.trim() || "";
 }
 
-export async function draftPost(theme: string, tone = "warm, hopeful"): Promise<string> {
+export function aiEnabled(): boolean {
+    return client !== null;
+}
+
+export function aiModel(): string | null {
+    return aiEnabled() ? OPENAI_MODEL : null;
+}
+
+async function chat(messages: ChatCompletionMessageParam[], maxTokens = 512): Promise<string> {
+    if (!client) throw new Error("OpenAI is not configured");
+    const res = await client.chat.completions.create({
+        model: OPENAI_MODEL,
+        messages,
+        max_tokens: maxTokens,
+        temperature: 0.7,
+    });
+    return res.choices[0]?.message?.content?.trim() || "";
+}
+
+export async function draftPost(theme: string, tone?: string): Promise<string> {
+    return chat([
+        {
+            role: "system",
+            content:
+                "You are a social media copywriter for a non-profit called Healing Hearts. " +
+                "Write warm, hopeful, concise posts with 2-4 relevant hashtags. " +
+                "Return only the post copy.",
+        },
+        {
+            role: "user",
+            content: `Draft a social media post about: ${theme}\nTone: ${tone || "warm and hopeful"}`,
+        },
+    ]);
+}
+
+export async function draftReply(message: string, category: string): Promise<string> {
     return chat(
         [
             {
                 role: "system",
                 content:
-                    "You write social posts for HH Healing Hearts Inc., a nonprofit. Brand voice: warm, hopeful, grounded. Tagline: 'Touching Hearts. Transforming Lives. Restoring Hope.' Keep captions under 280 chars and include 1-3 relevant hashtags. Never promise financial or medical outcomes. Return only the caption, no preamble.",
+                    "You are a community manager for Healing Hearts. " +
+                    "Reply to comments warmly, briefly, and professionally. " +
+                    "Return only the reply text (no quotes).",
             },
-            { role: "user", content: `Draft a ${tone} post about: ${theme}` },
+            {
+                role: "user",
+                content: `Comment category: ${category}\nComment: ${message}\n\nWrite a short reply.`,
+            },
         ],
-        0.8
+        256,
     );
 }
 
-export async function draftReply(comment: string, category: string): Promise<string> {
+export async function analyticsInsight(input: {
+    posts: unknown[];
+    accounts: unknown[];
+}): Promise<string> {
     return chat(
         [
             {
                 role: "system",
                 content:
-                    "You draft short, kind, professional replies to social comments for a nonprofit. Only reply to routine/safe comments. Keep under 220 chars, no links, no promises. Return only the reply.",
+                    "You are a social media analyst. Reply with 3-5 concise, actionable bullet points " +
+                    "starting each line with '• '. No preamble, no closing summary.",
             },
-            { role: "user", content: `Category: ${category}\nComment: ${comment}\nDraft the reply.` },
-        ],
-        0.6
-    );
-}
-
-export async function analyticsInsight(payload: object): Promise<string> {
-    return chat(
-        [
             {
-                role: "system",
-                content:
-                    "You are a marketing analyst for a nonprofit. Given JSON metrics, provide 3 concise, actionable bullet insights. Keep under 90 words total.",
+                role: "user",
+                content: `Analyze this data and give actionable insights:\n${JSON.stringify(input)}`,
             },
-            { role: "user", content: JSON.stringify(payload) },
         ],
-        0.4
+        512,
     );
 }
