@@ -132,8 +132,10 @@ agentsRouter.post("/analytics/insight", requireAuth, requireRole("admin", "edito
         });
     }
     try {
-        const insight = await analyticsInsight({ posts, accounts });
-        res.json({ insight });
+        const insight = await analyticsInsight({
+            posts: posts ?? [],
+            accounts: accounts ?? [],
+        });
     } catch (e: any) {
         res.status(502).json({ error: e.message });
     }
