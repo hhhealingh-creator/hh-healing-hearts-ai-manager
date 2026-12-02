@@ -41,8 +41,10 @@ function requireEnv(which: "page" | "instagram" | "any") {
 
 async function graphGet(path: string): Promise<any> {
     const sep = path.includes("?") ? "&" : "?";
-    const res = await fetch(`${GRAPH}${path}${sep}access_token=${encodeURIComponent(ACCESS_TOKEN)}`);
-    const data = await res.json().catch(() => ({}));
+    const res: any = await fetch(
+        `${GRAPH}${path}${sep}access_token=${encodeURIComponent(ACCESS_TOKEN)}`
+    );
+    const data: any = await res.json().catch(() => ({}));
     if (!res.ok || data?.error) {
         throw new Error(data?.error?.message || `Graph GET ${path} failed (${res.status})`);
     }
@@ -50,12 +52,12 @@ async function graphGet(path: string): Promise<any> {
 }
 
 async function graphPost(path: string, body: Record<string, unknown>): Promise<any> {
-    const res = await fetch(`${GRAPH}${path}`, {
+    const res: any = await fetch(`${GRAPH}${path}`, {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ ...body, access_token: ACCESS_TOKEN }),
     });
-    const data = await res.json().catch(() => ({}));
+    const data: any = await res.json().catch(() => ({}));
     if (!res.ok || data?.error) {
         throw new Error(data?.error?.message || `Graph POST ${path} failed (${res.status})`);
     }
@@ -86,7 +88,7 @@ export async function fetchFacebookPageInsights(): Promise<unknown> {
     const until = Math.floor(Date.now() / 1000);
     const metrics = "page_post_engagements,page_follows";
     const data = await graphGet(
-        `/${PAGE_ID}/insights?metric=${metrics}&period=day&since=${since}&until=${until}`,
+        `/${PAGE_ID}/insights?metric=${metrics}&period=day&since=${since}&until=${until}`
     );
     return data.data;
 }
@@ -126,7 +128,7 @@ export async function publishToFacebook(message: string): Promise<{ id: string }
 
 export async function publishToInstagram(
     caption: string,
-    imageUrl?: string | null,
+    imageUrl?: string | null
 ): Promise<{ id: string }> {
     requireEnv("instagram");
     if (!imageUrl) {
@@ -209,7 +211,7 @@ function sumMetric(insights: any[], name: string): number {
     const m = insights.find((i) => i.name === name);
     return (m?.values || []).reduce(
         (acc: number, v: any) => acc + (Number(v.value) || 0),
-        0,
+        0
     );
 }
 
@@ -222,11 +224,11 @@ export async function fetchFacebookPageData(): Promise<FacebookPageData> {
     const until = Math.floor(Date.now() / 1000);
 
     const insights = await tryGraphGet(
-        `/${PAGE_ID}/insights?metric=page_post_engagements,page_impressions,page_impressions_unique&period=day&since=${since}&until=${until}`,
+        `/${PAGE_ID}/insights?metric=page_post_engagements,page_impressions,page_impressions_unique&period=day&since=${since}&until=${until}`
     );
 
     const postsData = await tryGraphGet(
-        `/${PAGE_ID}/posts?fields=id,message,created_time,shares,likes.summary(true),comments.summary(true)&limit=10`,
+        `/${PAGE_ID}/posts?fields=id,message,created_time,shares,likes.summary(true),comments.summary(true)&limit=10`
     );
 
     return {
@@ -251,25 +253,23 @@ export async function fetchFacebookPageData(): Promise<FacebookPageData> {
 export async function fetchInstagramAccountData(): Promise<InstagramAccountData> {
     requireEnv("instagram");
 
-    const account = await graphGet(
-        `/${IG_BUSINESS_ID}?fields=username,followers_count`,
-    );
+    const account = await graphGet(`/${IG_BUSINESS_ID}?fields=username,followers_count`);
 
     const since = Math.floor((Date.now() - 7 * 24 * 60 * 60 * 1000) / 1000);
     const until = Math.floor(Date.now() / 1000);
 
     // `impressions` is deprecated on some accounts — retry without it if needed.
     let insights = await tryGraphGet(
-        `/${IG_BUSINESS_ID}/insights?metric=reach,impressions,profile_views&period=day&since=${since}&until=${until}`,
+        `/${IG_BUSINESS_ID}/insights?metric=reach,impressions,profile_views&period=day&since=${since}&until=${until}`
     );
     if (!insights.find((i: any) => i.name === "impressions")) {
         insights = await tryGraphGet(
-            `/${IG_BUSINESS_ID}/insights?metric=reach,profile_views&period=day&since=${since}&until=${until}`,
+            `/${IG_BUSINESS_ID}/insights?metric=reach,profile_views&period=day&since=${since}&until=${until}`
         );
     }
 
     const mediaData = await tryGraphGet(
-        `/${IG_BUSINESS_ID}/media?fields=id,caption,timestamp,like_count,comments_count&limit=10`,
+        `/${IG_BUSINESS_ID}/media?fields=id,caption,timestamp,like_count,comments_count&limit=10`
     );
 
     return {
@@ -305,7 +305,7 @@ export async function fetchMetaOverview(): Promise<MetaOverview> {
 
     const igEngagement = (igData?.posts || []).reduce(
         (acc, p) => acc + p.metrics.likes + p.metrics.comments,
-        0,
+        0
     );
     const engagement = (fbData?.engagement ?? 0) + igEngagement;
 
@@ -338,4 +338,130 @@ export async function fetchMetaOverview(): Promise<MetaOverview> {
         recent,
         fetchedAt: new Date().toISOString(),
     };
+}
+
+// ---------------------------------------------------------------------------
+// NEW: paginated GET + single-item lookups (needed by sync + webhooks)
+// ---------------------------------------------------------------------------
+
+async function graphGetAll(path: string): Promise<any[]> {
+    const out: any[] = [];
+    let url: string | null = `${GRAPH}${path}${path.includes("?") ? "&" : "?"}access_token=${encodeURIComponent(ACCESS_TOKEN)}`;
+    while (url) {
+        const res: any = await fetch(url);
+        const data: any = await res.json().catch(() => ({}));
+        if (!res.ok || data?.error) {
+            throw new Error(data?.error?.message || `Graph GET ${path} failed (${res.status})`);
+        }
+        out.push(...(data.data ?? []));
+        url = data.paging?.next ?? null;
+    }
+    return out;
+}
+
+export function metaConfigured() {
+    return {
+        facebook: Boolean(PAGE_ID && ACCESS_TOKEN),
+        instagram: Boolean(IG_BUSINESS_ID && ACCESS_TOKEN),
+    };
+}
+
+export interface MetaComment {
+    id: string;
+    author: string;
+    message: string;
+    createdTime: string;
+    permalink?: string | null;
+    parentId?: string | null;
+}
+
+export async function fetchFacebookComments(postId: string): Promise<MetaComment[]> {
+    requireEnv("page");
+    const rows = await graphGetAll(
+        `/${postId}/comments?fields=id,message,from,created_time,permalink_url,parent&limit=100`
+    );
+    return rows.map((c: any) => ({
+        id: c.id,
+        author: c.from?.name || "Facebook user",
+        message: c.message || "",
+        createdTime: c.created_time,
+        permalink: c.permalink_url ?? null,
+        parentId: c.parent?.id ?? null,
+    }));
+}
+
+export async function fetchFacebookCommentById(commentId: string): Promise<MetaComment | null> {
+    requireEnv("page");
+    try {
+        const c = await graphGet(
+            `/${commentId}?fields=id,message,from,created_time,permalink_url,parent`
+        );
+        return {
+            id: c.id,
+            author: c.from?.name || "Facebook user",
+            message: c.message || "",
+            createdTime: c.created_time,
+            permalink: c.permalink_url ?? null,
+            parentId: c.parent?.id ?? null,
+        };
+    } catch {
+        return null;
+    }
+}
+
+export async function fetchInstagramComments(mediaId: string): Promise<MetaComment[]> {
+    requireEnv("instagram");
+    const rows = await graphGetAll(
+        `/${mediaId}/comments?fields=id,text,username,timestamp,replies{id,text,username,timestamp}&limit=100`
+    );
+    const out: MetaComment[] = [];
+    for (const c of rows) {
+        out.push({
+            id: c.id,
+            author: c.username || "Instagram user",
+            message: c.text || "",
+            createdTime: c.timestamp,
+        });
+        for (const r of c.replies?.data ?? []) {
+            out.push({
+                id: r.id,
+                author: r.username || "Instagram user",
+                message: r.text || "",
+                createdTime: r.timestamp,
+                parentId: c.id,
+            });
+        }
+    }
+    return out;
+}
+
+export async function fetchInstagramCommentById(
+    commentId: string
+): Promise<MetaComment | null> {
+    requireEnv("instagram");
+    try {
+        const c = await graphGet(
+            `/${commentId}?fields=id,text,username,timestamp,media`
+        );
+        return {
+            id: c.id,
+            author: c.username || "Instagram user",
+            message: c.text || "",
+            createdTime: c.timestamp,
+        };
+    } catch {
+        return null;
+    }
+}
+
+export async function replyToFacebookComment(commentId: string, message: string) {
+    requireEnv("page");
+    const data = await graphPost(`/${commentId}/comments`, { message });
+    return { id: data.id as string };
+}
+
+export async function replyToInstagramComment(commentId: string, message: string) {
+    requireEnv("instagram");
+    const data = await graphPost(`/${commentId}/replies`, { message });
+    return { id: data.id as string };
 }
