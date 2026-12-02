@@ -21,21 +21,32 @@ import { webhooksRouter } from "./routes/webhooks.js";
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT || 5000);
 const NODE_ENV = process.env.NODE_ENV || "development";
+const IS_PROD = NODE_ENV === "production";
 
 const app = express();
 
+// Render terminates TLS in front of the app — trust the proxy headers.
+app.set("trust proxy", 1);
+
 app.use(helmet({
     // Disable CSP in development so Vite can inject scripts & use WebSockets
-    contentSecurityPolicy: NODE_ENV === "production" ? undefined : false,
+    contentSecurityPolicy: IS_PROD ? undefined : false,
     crossOriginResourcePolicy: { policy: "cross-origin" },
 }));
-app.use(morgan(NODE_ENV === "production" ? "combined" : "dev"));
-app.use(
-    cors({
-        origin: NODE_ENV === "production" ? true : [process.env.CLIENT_ORIGIN || "http://localhost:5000"],
-        credentials: true,
-    })
-);
+app.use(morgan(IS_PROD ? "combined" : "dev"));
+
+// Comma-separated allowlist. If unset in prod we fall back to same-origin (Render serves SPA + API together).
+const allowedOrigins = (process.env.CLIENT_ORIGIN || "")
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean);
+
+app.use(cors({
+    origin: IS_PROD
+        ? (allowedOrigins.length ? allowedOrigins : false)
+        : ["http://localhost:5000", "http://localhost:5173"],
+    credentials: true,
+}));
 
 // ── 1. Webhooks FIRST (mounts its own express.raw body parser) ─────
 app.use("/api/webhooks", webhooksRouter);
@@ -56,13 +67,18 @@ app.use("/api/analytics", analyticsRouter);
 app.use("/api/integrations", integrationsRouter);
 app.use("/api/sync", syncRouter);
 
+// JSON 404 for unknown API routes
+app.use("/api", (_req, res) => res.status(404).json({ error: "Not found" }));
+
 // --- FRONTEND SETUP ---
 async function startServer() {
-    if (NODE_ENV === "production") {
+    if (IS_PROD) {
         const clientDist = path.resolve(__dirname, "../../client/dist");
-        app.use(express.static(clientDist));
+        app.use(express.static(clientDist, { index: false, maxAge: "1h" }));
 
-        app.get("*", (req, res, next) => {
+        // SPA fallback — works on both Express 4 and 5 (avoids the removed "*" route)
+        app.use((req, res, next) => {
+            if (req.method !== "GET" && req.method !== "HEAD") return next();
             if (req.path.startsWith("/api")) return next();
             res.sendFile(path.join(clientDist, "index.html"));
         });
@@ -73,18 +89,30 @@ async function startServer() {
             server: { middlewareMode: true },
             appType: "spa",
         });
-
         app.use(vite.middlewares);
     }
 
+    // Error handler goes last, after all routes + static + fallback
     app.use((err: any, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
         console.error(err);
-        res.status(500).json({ error: err.message || "Server error" });
+        res.status(err.status || 500).json({ error: err.message || "Server error" });
     });
 
-    app.listen(PORT, "0.0.0.0", () => {
-        console.log(`\n  ✅ HH AI Manager API + Frontend listening on http://localhost:${PORT}  (${NODE_ENV})\n`);
+    const server = app.listen(PORT, "0.0.0.0", () => {
+        console.log(`\n  ✅ HH AI Manager API + Frontend listening on port ${PORT}  (${NODE_ENV})\n`);
     });
+
+    // Render sends SIGTERM on redeploy — shut down gracefully so rolling deploys don't hang.
+    const shutdown = (signal: string) => {
+        console.log(`${signal} received — closing server`);
+        server.close(() => process.exit(0));
+        setTimeout(() => process.exit(1), 10_000).unref();
+    };
+    process.on("SIGTERM", () => shutdown("SIGTERM"));
+    process.on("SIGINT", () => shutdown("SIGINT"));
 }
 
-startServer();
+startServer().catch((err) => {
+    console.error("Failed to start server:", err);
+    process.exit(1);
+});
