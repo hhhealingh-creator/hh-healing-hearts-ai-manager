@@ -17,11 +17,17 @@ import { analyticsRouter } from "./routes/analytics.js";
 import { integrationsRouter } from "./routes/integrations.js";
 import { syncRouter } from "./routes/sync.js";
 import { webhooksRouter } from "./routes/webhooks.js";
+import { startScheduler, stopScheduler } from "./lib/scheduler.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT || 5000);
 const NODE_ENV = process.env.NODE_ENV || "development";
 const IS_PROD = NODE_ENV === "production";
+
+// Only one instance should poll the DB for due posts. On Render this is
+// usually a single instance; if you scale horizontally, set
+// RUN_SCHEDULER=false on all replicas except one.
+const RUN_SCHEDULER = process.env.RUN_SCHEDULER !== "false";
 
 const app = express();
 
@@ -100,12 +106,30 @@ async function startServer() {
 
     const server = app.listen(PORT, "0.0.0.0", () => {
         console.log(`\n  ✅ HH AI Manager API + Frontend listening on port ${PORT}  (${NODE_ENV})\n`);
+
+        // Kick off the scheduled-post publisher. Safe to call once.
+        if (RUN_SCHEDULER) {
+            startScheduler();
+        } else {
+            console.log("[scheduler] disabled (RUN_SCHEDULER=false)");
+        }
     });
 
     // Render sends SIGTERM on redeploy — shut down gracefully so rolling deploys don't hang.
+    let shuttingDown = false;
     const shutdown = (signal: string) => {
+        if (shuttingDown) return;
+        shuttingDown = true;
         console.log(`${signal} received — closing server`);
-        server.close(() => process.exit(0));
+
+        // Stop polling so a tick doesn't start mid-shutdown.
+        stopScheduler();
+
+        // Close the HTTP server; Render kills after 30 s, we give it 10.
+        server.close(() => {
+            console.log("HTTP server closed");
+            process.exit(0);
+        });
         setTimeout(() => process.exit(1), 10_000).unref();
     };
     process.on("SIGTERM", () => shutdown("SIGTERM"));
