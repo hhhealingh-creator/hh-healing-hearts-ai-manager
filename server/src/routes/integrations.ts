@@ -1,3 +1,4 @@
+// routes/integrations.ts
 import { Router } from "express";
 import { requireAuth, requireRole } from "../middleware/auth.js";
 import {
@@ -8,18 +9,13 @@ import {
     fetchInstagramFollowers,
 } from "../lib/meta.js";
 import { aiEnabled, aiModel } from "../lib/ai.js";
-import { imageGenEnabled } from "../lib/ai-image.js";
 
 export const integrationsRouter = Router();
 
 integrationsRouter.get("/status", requireAuth, (_req, res) => {
     res.json({
         meta: metaStatus(),
-        ai: {
-            configured: aiEnabled(),
-            model: aiModel(),
-            image_configured: imageGenEnabled(),
-        },
+        ai: { configured: aiEnabled(), model: aiModel() },
     });
 });
 
@@ -35,6 +31,7 @@ integrationsRouter.get("/meta/insights", requireAuth, requireRole("admin", "edit
     }
 });
 
+// NEW: Live follower counts
 integrationsRouter.get("/meta/followers", requireAuth, async (_req, res) => {
     try {
         const [facebook, instagram] = await Promise.all([
