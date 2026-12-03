@@ -6,5 +6,8 @@
         "install:all": "npm install --include=dev --prefix client && npm install --include=dev --prefix server",
         "build": "npm run build --prefix client && npm run build --prefix server",
         "start": "npm start --prefix server"
+    },
+    "dependencies": {
+        "multer": "^2.5.0"
     }
 }

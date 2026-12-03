@@ -1,4 +1,11 @@
-import { FormEvent, useEffect, useState, type CSSProperties } from "react";
+import {
+    ChangeEvent,
+    FormEvent,
+    useEffect,
+    useRef,
+    useState,
+    type CSSProperties,
+} from "react";
 import { api } from "../lib/api";
 import { useToast } from "../components/Toast";
 import { Spinner } from "../components/Spinner";
@@ -11,13 +18,12 @@ interface Post {
 
 interface DraftResponse {
     content: string;
-    /** Image the AI picked from the media library (optional). */
     media_url?: string | null;
+    note?: string;
 }
 
 /* ------------------------------------------------------------------ */
 /*  Shared presentational helpers — kept in sync with Dashboard.tsx   */
-/*  (extract to src/components/ui.tsx and import from both, ideally). */
 /* ------------------------------------------------------------------ */
 
 const STATUS_COLORS: Record<string, { color: string; soft: string }> = {
@@ -41,10 +47,7 @@ const PLATFORM_META: Record<string, { icon: string; color: string; soft: string;
 
 const platformMeta = (p: string) =>
     PLATFORM_META[(p || "").toLowerCase()] ?? {
-        icon: "bi-share-fill",
-        color: "#6b7280",
-        soft: "rgba(107,114,128,.14)",
-        label: p,
+        icon: "bi-share-fill", color: "#6b7280", soft: "rgba(107,114,128,.14)", label: p,
     };
 
 function IconBadge({ icon, color, soft, size = 40 }: { icon: string; color: string; soft: string; size?: number }) {
@@ -52,16 +55,10 @@ function IconBadge({ icon, color, soft, size = 40 }: { icon: string; color: stri
         <span
             aria-hidden="true"
             style={{
-                width: size,
-                height: size,
-                borderRadius: Math.round(size * 0.3),
-                background: soft,
-                color,
-                display: "inline-flex",
-                alignItems: "center",
-                justifyContent: "center",
-                fontSize: size * 0.46,
-                flex: "0 0 auto",
+                width: size, height: size, borderRadius: Math.round(size * 0.3),
+                background: soft, color,
+                display: "inline-flex", alignItems: "center", justifyContent: "center",
+                fontSize: size * 0.46, flex: "0 0 auto",
             }}
         >
             <i className={`bi ${icon}`} />
@@ -72,18 +69,10 @@ function IconBadge({ icon, color, soft, size = 40 }: { icon: string; color: stri
 function StatusPill({ status }: { status: string }) {
     const c = statusColor(status);
     return (
-        <span
-            className="pill"
-            style={{
-                color: c.color,
-                background: c.soft,
-                border: `1px solid ${c.color}33`,
-                fontWeight: 600,
-                display: "inline-flex",
-                alignItems: "center",
-                gap: ".3rem",
-            }}
-        >
+        <span className="pill" style={{
+            color: c.color, background: c.soft, border: `1px solid ${c.color}33`,
+            fontWeight: 600, display: "inline-flex", alignItems: "center", gap: ".3rem",
+        }}>
             <i className="bi bi-circle-fill" style={{ fontSize: ".45rem" }} aria-hidden="true" />
             {status}
         </span>
@@ -107,17 +96,12 @@ function PlatformToggle({ platform, active, onToggle }: { platform: string; acti
             onClick={onToggle}
             aria-pressed={active}
             style={{
-                display: "inline-flex",
-                alignItems: "center",
-                gap: ".4rem",
-                padding: ".45rem .85rem",
-                borderRadius: 999,
+                display: "inline-flex", alignItems: "center", gap: ".4rem",
+                padding: ".45rem .85rem", borderRadius: 999,
                 border: `1px solid ${active ? m.color : "var(--line)"}`,
                 background: active ? m.soft : "transparent",
                 color: active ? m.color : "inherit",
-                fontWeight: 600,
-                fontSize: ".85rem",
-                cursor: "pointer",
+                fontWeight: 600, fontSize: ".85rem", cursor: "pointer",
                 transition: "all .15s",
             }}
         >
@@ -141,6 +125,10 @@ export function ContentStudio() {
     const [schedule, setSchedule] = useState("");
     const [theme, setTheme] = useState("");
     const [drafting, setDrafting] = useState(false);
+    const [uploading, setUploading] = useState(false);
+    const [generatingImage, setGeneratingImage] = useState(false);
+    const [imageGenConfigured, setImageGenConfigured] = useState(true);
+    const fileInputRef = useRef<HTMLInputElement>(null);
     const toast = useToast();
 
     async function load() {
@@ -150,6 +138,13 @@ export function ContentStudio() {
         finally { setLoading(false); }
     }
     useEffect(() => { load(); }, []);
+
+    // Hide "AI image" if the backend says it's not configured.
+    useEffect(() => {
+        api.get<{ ai: { image_configured: boolean } }>("/integrations/status")
+            .then((s) => setImageGenConfigured(Boolean(s.ai?.image_configured)))
+            .catch(() => { /* non-fatal */ });
+    }, []);
 
     async function createPost(e: FormEvent) {
         e.preventDefault();
@@ -171,19 +166,67 @@ export function ContentStudio() {
         setDrafting(true);
         try {
             const r = await api.post<DraftResponse>("/agents/content/draft", {
-                theme, platforms, with_image: true,
+                theme, platforms, with_image: !mediaUrl,
             });
             setContent(r.content);
             if (r.media_url) {
                 setMediaUrl(r.media_url);
                 toast.push("AI draft + image ready");
             } else {
-                toast.push("AI draft ready");
+                toast.push(r.note ? `AI draft ready — ${r.note}` : "AI draft ready");
             }
         } catch (e: any) { toast.push(e.error, "error"); }
         finally { setDrafting(false); }
     }
 
+    async function onFileSelected(e: ChangeEvent<HTMLInputElement>) {
+        const file = e.target.files?.[0];
+        e.target.value = ""; // allow re-selecting the same file
+        if (!file) return;
+        if (!file.type.startsWith("image/")) {
+            toast.push("Only images are supported", "error"); return;
+        }
+        if (file.size > 8 * 1024 * 1024) {
+            toast.push("Image must be under 8 MB", "error"); return;
+        }
+
+        setUploading(true);
+        try {
+            const fd = new FormData();
+            fd.append("file", file);
+            const r = await api.upload<{ url: string }>("/media/upload", fd);
+            setMediaUrl(r.url);
+            toast.push("Image uploaded");
+        } catch (e: any) {
+            toast.push(e.error || "Upload failed", "error");
+        } finally {
+            setUploading(false);
+        }
+    }
+
+    async function generateImageAI() {
+        const prompt = theme.trim() || content.trim().slice(0, 300);
+        if (!prompt) {
+            toast.push("Add a theme or caption first so AI knows what to draw", "error");
+            return;
+        }
+        setGeneratingImage(true);
+        try {
+            const r = await api.post<{ media_url: string }>("/agents/content/image", {
+                theme: theme.trim() || undefined,
+                prompt: theme.trim() ? undefined : prompt,
+                platforms,
+            });
+            setMediaUrl(r.media_url);
+            toast.push("AI image ready");
+        } catch (e: any) {
+            toast.push(e.error || "Image generation failed", "error");
+        } finally {
+            setGeneratingImage(false);
+        }
+    }
+
+    const busyImage = uploading || generatingImage;
     const instagramTooLong = platforms.includes("instagram") && content.length > 2200;
 
     return (
@@ -263,7 +306,7 @@ export function ContentStudio() {
                             </div>
                         </div>
 
-                        {/* Image */}
+                        {/* Image ------------------------------------------------- */}
                         <div className="form-row">
                             <label>
                                 Image{" "}
@@ -271,34 +314,61 @@ export function ContentStudio() {
                                     (Instagram requires one)
                                 </span>
                             </label>
+
+                            {/* Hidden input shared by all upload paths */}
+                            <input
+                                ref={fileInputRef}
+                                type="file"
+                                accept="image/jpeg,image/png,image/webp,image/gif"
+                                style={{ display: "none" }}
+                                onChange={onFileSelected}
+                            />
+
                             {mediaUrl ? (
-                                <div className="row" style={{ gap: ".75rem", alignItems: "center" }}>
+                                <div className="row" style={{ gap: ".85rem", alignItems: "center", flexWrap: "wrap" }}>
                                     <img
                                         src={mediaUrl}
                                         alt="Selected media"
                                         style={{
-                                            width: 88, height: 88, objectFit: "cover",
+                                            width: 96, height: 96, objectFit: "cover",
                                             borderRadius: 10, border: "1px solid var(--line)",
                                         }}
                                     />
-                                    <div className="row" style={{ gap: ".35rem", flexWrap: "wrap" }}>
-                                        <button type="button" className="btn-sm" onClick={() => setPickerOpen(true)}>
-                                            <i className="bi bi-arrow-repeat" style={{ marginRight: ".3rem" }} /> Change
+                                    <div className="row" style={{ gap: ".4rem", flexWrap: "wrap" }}>
+                                        <button type="button" className="btn-sm" onClick={() => setPickerOpen(true)} disabled={busyImage}>
+                                            <i className="bi bi-images" style={{ marginRight: ".3rem" }} /> Library
                                         </button>
-                                        <button type="button" className="btn-sm" onClick={() => setMediaUrl("")}>
+                                        <button type="button" className="btn-sm" onClick={() => fileInputRef.current?.click()} disabled={busyImage}>
+                                            <i className={`bi ${uploading ? "bi-hourglass-split" : "bi-upload"}`} style={{ marginRight: ".3rem" }} />
+                                            {uploading ? "Uploading…" : "Upload"}
+                                        </button>
+                                        {imageGenConfigured && (
+                                            <button type="button" className="btn-sm" onClick={generateImageAI} disabled={busyImage}>
+                                                <i className={`bi ${generatingImage ? "bi-hourglass-split" : "bi-stars"}`} style={{ marginRight: ".3rem" }} />
+                                                {generatingImage ? "Generating…" : "AI regenerate"}
+                                            </button>
+                                        )}
+                                        <button type="button" className="btn-sm" onClick={() => setMediaUrl("")} disabled={busyImage}>
                                             <i className="bi bi-x-lg" style={{ marginRight: ".3rem" }} /> Remove
                                         </button>
                                     </div>
                                 </div>
                             ) : (
-                                <button
-                                    type="button"
-                                    className="btn-sm"
-                                    onClick={() => setPickerOpen(true)}
-                                    style={{ alignSelf: "flex-start" }}
-                                >
-                                    <i className="bi bi-image" style={{ marginRight: ".3rem" }} /> Select image
-                                </button>
+                                <div className="row" style={{ gap: ".5rem", flexWrap: "wrap", alignItems: "center" }}>
+                                    <button type="button" className="btn-sm" onClick={() => setPickerOpen(true)} disabled={busyImage}>
+                                        <i className="bi bi-images" style={{ marginRight: ".3rem" }} /> From library
+                                    </button>
+                                    <button type="button" className="btn-sm" onClick={() => fileInputRef.current?.click()} disabled={busyImage}>
+                                        <i className={`bi ${uploading ? "bi-hourglass-split" : "bi-upload"}`} style={{ marginRight: ".3rem" }} />
+                                        {uploading ? "Uploading…" : "Upload from device"}
+                                    </button>
+                                    {imageGenConfigured && (
+                                        <button type="button" className="btn-sm" onClick={generateImageAI} disabled={busyImage}>
+                                            <i className={`bi ${generatingImage ? "bi-hourglass-split" : "bi-stars"}`} style={{ marginRight: ".3rem" }} />
+                                            {generatingImage ? "Generating…" : "AI generate"}
+                                        </button>
+                                    )}
+                                </div>
                             )}
                         </div>
 
@@ -317,7 +387,7 @@ export function ContentStudio() {
 
                         <button
                             className="btn-primary"
-                            disabled={!content.trim() || platforms.length === 0 || instagramTooLong}
+                            disabled={!content.trim() || platforms.length === 0 || instagramTooLong || busyImage}
                             style={{ display: "inline-flex", alignItems: "center", gap: ".35rem" }}
                         >
                             <i className="bi bi-check2-circle" />
@@ -391,12 +461,9 @@ export function ContentStudio() {
                                                             key={x}
                                                             className="tag"
                                                             style={{
-                                                                color: m.color,
-                                                                background: m.soft,
+                                                                color: m.color, background: m.soft,
                                                                 border: `1px solid ${m.color}33`,
-                                                                display: "inline-flex",
-                                                                alignItems: "center",
-                                                                gap: ".25rem",
+                                                                display: "inline-flex", alignItems: "center", gap: ".25rem",
                                                             }}
                                                         >
                                                             <i className={`bi ${m.icon}`} />
@@ -451,7 +518,6 @@ export function ContentStudio() {
 function PostPreview({ platforms, content, mediaUrl }: { platforms: string[]; content: string; mediaUrl: string }) {
     const [tab, setTab] = useState<string>(platforms[0] ?? "facebook");
 
-    // Keep the active tab valid as the user toggles platforms.
     useEffect(() => {
         if (!platforms.includes(tab)) setTab(platforms[0] ?? "facebook");
     }, [platforms, tab]);
@@ -478,17 +544,12 @@ function PostPreview({ platforms, content, mediaUrl }: { platforms: string[]; co
                                 type="button"
                                 onClick={() => setTab(p)}
                                 style={{
-                                    display: "inline-flex",
-                                    alignItems: "center",
-                                    gap: ".35rem",
-                                    padding: ".35rem .75rem",
-                                    borderRadius: 999,
+                                    display: "inline-flex", alignItems: "center", gap: ".35rem",
+                                    padding: ".35rem .75rem", borderRadius: 999,
                                     border: `1px solid ${isActive ? m.color : "var(--line)"}`,
                                     background: isActive ? m.soft : "transparent",
                                     color: isActive ? m.color : "inherit",
-                                    fontWeight: 600,
-                                    fontSize: ".8rem",
-                                    cursor: "pointer",
+                                    fontWeight: 600, fontSize: ".8rem", cursor: "pointer",
                                     transition: "all .15s",
                                 }}
                             >
