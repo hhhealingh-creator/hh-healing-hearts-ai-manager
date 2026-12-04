@@ -19,6 +19,9 @@ import { syncRouter } from "./routes/sync.js";
 import { webhooksRouter } from "./routes/webhooks.js";
 import { startScheduler, stopScheduler } from "./lib/scheduler.js";
 
+import { metaAuthRouter } from "./routes/metaAuth.js";
+
+
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT || 5000);
 const NODE_ENV = process.env.NODE_ENV || "development";
@@ -33,6 +36,12 @@ const app = express();
 
 // Render terminates TLS in front of the app — trust the proxy headers.
 app.set("trust proxy", 1);
+
+app.use("/api/meta-auth", metaAuthRouter);
+
+
+app.use("/api/integrations", integrationsRouter);
+
 
 app.use(helmet({
     // Disable CSP in development so Vite can inject scripts & use WebSockets
