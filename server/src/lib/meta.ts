@@ -5,93 +5,268 @@ import { getMetaCredentials } from "./metaCredentials.js";
 // GRAPH API CONFIGURATION
 // ---------------------------------------------------------------------------
 
-const GRAPH_API_VERSION = process.env.META_GRAPH_VERSION || "v21.0";
+const GRAPH_API_VERSION =
+    process.env.META_GRAPH_VERSION?.trim() || "v27.0";
+
 const GRAPH = `https://graph.facebook.com/${GRAPH_API_VERSION}`;
 
 // ---------------------------------------------------------------------------
-// ACTIVE META CREDENTIALS
+// TYPES
 // ---------------------------------------------------------------------------
 
-// Credentials are loaded from the encrypted database connection.
-// Do not store Meta access tokens in frontend environment variables.
+interface MetaRequestCredentials {
+    accessToken: string;
+    pageId: string;
+    instagramBusinessId: string;
+}
 
-let ACCESS_TOKEN = "";
-let PAGE_ID = "";
-let IG_BUSINESS_ID = "";
+interface MetaGraphErrorResponse {
+    message?: string;
+    type?: string;
+    code?: number;
+    error_subcode?: number;
+    fbtrace_id?: string;
+    error_user_title?: string;
+    error_user_msg?: string;
+}
 
-// ---------------------------------------------------------------------------
-// LOAD META CREDENTIALS
-// ---------------------------------------------------------------------------
+export class MetaGraphError extends Error {
+    status: number;
+    code?: number;
+    subcode?: number;
+    type?: string;
+    fbtraceId?: string;
+    userTitle?: string;
+    userMessage?: string;
+    endpoint: string;
 
-async function ensureMetaCredentials(): Promise<void> {
-    const credentials = await getMetaCredentials();
-
-    if (!credentials.connected) {
-        ACCESS_TOKEN = "";
-        PAGE_ID = "";
-        IG_BUSINESS_ID = "";
-
-        throw new Error(
-            "Meta is not connected. Connect Meta from Integrations."
-        );
-    }
-
-    ACCESS_TOKEN = credentials.pageAccessToken || "";
-    PAGE_ID = credentials.pageId || "";
-    IG_BUSINESS_ID = credentials.instagramBusinessId || "";
-
-    if (!ACCESS_TOKEN || !PAGE_ID) {
-        throw new Error(
-            "Facebook Page credentials are missing. Reconnect Meta."
-        );
+    constructor(
+        message: string,
+        status: number,
+        endpoint: string,
+        details?: MetaGraphErrorResponse
+    ) {
+        super(message);
+        this.name = "MetaGraphError";
+        this.status = status;
+        this.endpoint = endpoint;
+        this.code = details?.code;
+        this.subcode = details?.error_subcode;
+        this.type = details?.type;
+        this.fbtraceId = details?.fbtrace_id;
+        this.userTitle = details?.error_user_title;
+        this.userMessage = details?.error_user_msg;
     }
 }
 
+export interface FacebookPageData {
+    name: string;
+    followers: number;
+    views: number;
+    reach: number | null;
+    impressions: number | null;
+    engagement: number | null;
+    posts: Array<{
+        id: string;
+        content: string;
+        createdTime: string;
+        metrics: {
+            likes: number;
+            comments: number;
+            shares: number;
+        };
+    }>;
+}
+
+export interface InstagramAccountData {
+    username: string;
+    followers: number;
+    reach: number | null;
+    impressions: number | null;
+    profileViews: number | null;
+    posts: Array<{
+        id: string;
+        content: string;
+        createdTime: string;
+        metrics: {
+            likes: number;
+            comments: number;
+        };
+    }>;
+}
+
+export interface MetaOverview {
+    kpis: {
+        followers: number;
+        views: number;
+        reach: number;
+        engagement: number;
+        impressions: number;
+        engagementRate: number;
+    };
+    facebook: FacebookPageData | null;
+    instagram: InstagramAccountData | null;
+    recent: Array<{
+        id: string;
+        content: string;
+        platform: "facebook" | "instagram";
+        createdTime: string;
+        metrics: any;
+    }>;
+    fetchedAt: string;
+}
+
+export interface MetaComment {
+    id: string;
+    author: string;
+    message: string;
+    createdTime: string;
+    permalink?: string | null;
+    parentId?: string | null;
+}
+
 // ---------------------------------------------------------------------------
-// VALIDATE PLATFORM CONNECTION
+// ERROR HANDLING
+// ---------------------------------------------------------------------------
+
+function logMetaError(
+    method: string,
+    endpoint: string,
+    error: unknown
+): void {
+    console.error("\n========== META GRAPH API ERROR ==========");
+    console.error("Method:", method);
+    console.error("Endpoint:", endpoint);
+
+    if (error instanceof MetaGraphError) {
+        console.error("Message:", error.message);
+        console.error("HTTP Status:", error.status);
+        console.error("Meta Error Code:", error.code);
+        console.error("Meta Error Subcode:", error.subcode);
+        console.error("Meta Error Type:", error.type);
+        console.error("Meta User Title:", error.userTitle);
+        console.error("Meta User Message:", error.userMessage);
+        console.error("Facebook Trace ID:", error.fbtraceId);
+    } else {
+        console.error(
+            "Message:",
+            error instanceof Error ? error.message : error
+        );
+    }
+
+    console.error("==========================================\n");
+}
+
+async function parseGraphResponse(
+    response: Response,
+    endpoint: string,
+    method: string
+): Promise<any> {
+    const raw = await response.text();
+
+    let data: any = {};
+
+    try {
+        data = raw ? JSON.parse(raw) : {};
+    } catch {
+        data = { rawResponse: raw };
+    }
+
+    if (!response.ok || data?.error) {
+        const details: MetaGraphErrorResponse =
+            data?.error || {};
+
+        const error = new MetaGraphError(
+            details.message ||
+            `Meta Graph ${method} request failed (${response.status}).`,
+            response.status,
+            endpoint,
+            details
+        );
+
+        logMetaError(method, endpoint, error);
+        throw error;
+    }
+
+    return data;
+}
+
+// ---------------------------------------------------------------------------
+// LOAD CREDENTIALS FROM BACKEND ENVIRONMENT
+// ---------------------------------------------------------------------------
+
+async function loadCredentials(): Promise<MetaRequestCredentials> {
+    const credentials = await getMetaCredentials();
+
+    if (!credentials.pageAccessToken) {
+        throw new Error(
+            "Meta Page Access Token is missing. Configure FACEBOOK_PAGE_ACCESS_TOKEN in the backend environment."
+        );
+    }
+
+    return {
+        accessToken: credentials.pageAccessToken,
+        pageId: credentials.pageId || "",
+        instagramBusinessId:
+            credentials.instagramBusinessId || "",
+    };
+}
+
+// ---------------------------------------------------------------------------
+// VALIDATE PLATFORM CONFIGURATION
 // ---------------------------------------------------------------------------
 
 async function requireEnv(
     platform: "page" | "instagram"
-): Promise<void> {
-    await ensureMetaCredentials();
+): Promise<MetaRequestCredentials> {
+    const credentials = await loadCredentials();
 
-    if (platform === "page" && !PAGE_ID) {
+    if (platform === "page" && !credentials.pageId) {
         throw new Error(
-            "Facebook Page is not connected. Connect Meta from Integrations."
+            "Facebook Page ID is missing. Configure FACEBOOK_PAGE_ID."
         );
     }
 
-    if (platform === "instagram" && !IG_BUSINESS_ID) {
+    if (
+        platform === "instagram" &&
+        !credentials.instagramBusinessId
+    ) {
         throw new Error(
-            "Instagram Business is not connected. Connect Meta from Integrations."
+            "Instagram Business Account ID is missing. Configure INSTAGRAM_BUSINESS_ACCOUNT_ID."
         );
     }
+
+    return credentials;
 }
 
 // ---------------------------------------------------------------------------
 // GRAPH API GET
 // ---------------------------------------------------------------------------
 
-async function graphGet(path: string): Promise<any> {
-    await ensureMetaCredentials();
+async function graphGet(
+    path: string,
+    credentials?: MetaRequestCredentials
+): Promise<any> {
+    const active = credentials || await loadCredentials();
+    const url = `${GRAPH}${path}`;
 
-    const sep = path.includes("?") ? "&" : "?";
+    try {
+        const response = await fetch(url, {
+            method: "GET",
+            headers: {
+                Authorization: `Bearer ${active.accessToken}`,
+                Accept: "application/json",
+            },
+        });
 
-    const res = await fetch(
-        `${GRAPH}${path}${sep}access_token=${encodeURIComponent(ACCESS_TOKEN)}`
-    );
+        return await parseGraphResponse(response, path, "GET");
+    } catch (error) {
+        if (!(error instanceof MetaGraphError)) {
+            logMetaError("GET", path, error);
+        }
 
-    const data: any = await res.json().catch(() => ({}));
-
-    if (!res.ok || data?.error) {
-        throw new Error(
-            data?.error?.message ||
-            `Graph GET ${path} failed (${res.status})`
-        );
+        throw error;
     }
-
-    return data;
 }
 
 // ---------------------------------------------------------------------------
@@ -100,66 +275,92 @@ async function graphGet(path: string): Promise<any> {
 
 async function graphPost(
     path: string,
-    body: Record<string, unknown>
+    body: Record<string, unknown>,
+    credentials?: MetaRequestCredentials
 ): Promise<any> {
-    await ensureMetaCredentials();
+    const active = credentials || await loadCredentials();
+    const params = new URLSearchParams();
 
-    const res = await fetch(`${GRAPH}${path}`, {
-        method: "POST",
-        headers: {
-            "content-type": "application/json",
-        },
-        body: JSON.stringify({
-            ...body,
-            access_token: ACCESS_TOKEN,
-        }),
-    });
-
-    const data: any = await res.json().catch(() => ({}));
-
-    if (!res.ok || data?.error) {
-        throw new Error(
-            data?.error?.message ||
-            `Graph POST ${path} failed (${res.status})`
-        );
+    for (const [key, value] of Object.entries(body)) {
+        if (value !== undefined && value !== null) {
+            params.set(key, String(value));
+        }
     }
 
-    return data;
+    try {
+        const response = await fetch(`${GRAPH}${path}`, {
+            method: "POST",
+            headers: {
+                Authorization: `Bearer ${active.accessToken}`,
+                "Content-Type": "application/x-www-form-urlencoded",
+                Accept: "application/json",
+            },
+            body: params.toString(),
+        });
+
+        return await parseGraphResponse(response, path, "POST");
+    } catch (error) {
+        if (!(error instanceof MetaGraphError)) {
+            logMetaError("POST", path, error);
+        }
+
+        throw error;
+    }
 }
 
 // ---------------------------------------------------------------------------
-// STATUS
+// CONFIGURATION STATUS
 // ---------------------------------------------------------------------------
 
-// This synchronous status function is retained for backward compatibility.
-// For the actual database-backed status, use getMetaStatus() from
-// metaCredentials.ts in your integrations route.
-
 export function metaStatus() {
-    const fbConnected = Boolean(PAGE_ID && ACCESS_TOKEN);
-    const igConnected = Boolean(IG_BUSINESS_ID && ACCESS_TOKEN);
+    const pageId =
+        process.env.FACEBOOK_PAGE_ID?.trim() || "";
+
+    const accessToken =
+        process.env.FACEBOOK_PAGE_ACCESS_TOKEN?.trim() || "";
+
+    const instagramBusinessId =
+        process.env.INSTAGRAM_BUSINESS_ACCOUNT_ID?.trim() || "";
+
+    const facebookConfigured = Boolean(pageId && accessToken);
+
+    const instagramConfigured = Boolean(
+        instagramBusinessId && accessToken
+    );
 
     return {
-        connected: fbConnected || igConnected,
+        connected: facebookConfigured || instagramConfigured,
 
         facebook: {
-            connected: fbConnected,
-            pageId: PAGE_ID || undefined,
+            connected: facebookConfigured,
+            configured: facebookConfigured,
+            pageId: pageId || undefined,
         },
 
         instagram: {
-            connected: igConnected,
-            businessId: IG_BUSINESS_ID || undefined,
+            connected: instagramConfigured,
+            configured: instagramConfigured,
+            businessId: instagramBusinessId || undefined,
         },
+    };
+}
+
+export function metaConfigured() {
+    const status = metaStatus();
+
+    return {
+        facebook: status.facebook.configured,
+        instagram: status.instagram.configured,
     };
 }
 
 // ---------------------------------------------------------------------------
 // RAW FACEBOOK INSIGHTS
+// Uses page_media_view, which has been verified with your Page token.
 // ---------------------------------------------------------------------------
 
 export async function fetchFacebookPageInsights(): Promise<unknown> {
-    await requireEnv("page");
+    const credentials = await requireEnv("page");
 
     const since = Math.floor(
         (Date.now() - 7 * 24 * 60 * 60 * 1000) / 1000
@@ -167,13 +368,12 @@ export async function fetchFacebookPageInsights(): Promise<unknown> {
 
     const until = Math.floor(Date.now() / 1000);
 
-    const metrics = "page_post_engagements,page_follows";
-
     const data = await graphGet(
-        `/${PAGE_ID}/insights?metric=${metrics}&period=day&since=${since}&until=${until}`
+        `/${credentials.pageId}/insights?metric=page_media_view&period=day&since=${since}&until=${until}`,
+        credentials
     );
 
-    return data.data;
+    return data.data ?? [];
 }
 
 // ---------------------------------------------------------------------------
@@ -181,15 +381,20 @@ export async function fetchFacebookPageInsights(): Promise<unknown> {
 // ---------------------------------------------------------------------------
 
 export async function fetchInstagramAccountInsights(): Promise<unknown> {
-    await requireEnv("instagram");
+    const credentials = await requireEnv("instagram");
 
-    const metrics = "reach,profile_views";
-
-    const data = await graphGet(
-        `/${IG_BUSINESS_ID}/insights?metric=${metrics}&period=day`
+    const since = Math.floor(
+        (Date.now() - 7 * 24 * 60 * 60 * 1000) / 1000
     );
 
-    return data.data;
+    const until = Math.floor(Date.now() / 1000);
+
+    const data = await graphGet(
+        `/${credentials.instagramBusinessId}/insights?metric=reach,profile_views&period=day&since=${since}&until=${until}`,
+        credentials
+    );
+
+    return data.data ?? [];
 }
 
 // ---------------------------------------------------------------------------
@@ -197,10 +402,11 @@ export async function fetchInstagramAccountInsights(): Promise<unknown> {
 // ---------------------------------------------------------------------------
 
 export async function fetchFacebookFollowers(): Promise<number> {
-    await requireEnv("page");
+    const credentials = await requireEnv("page");
 
     const data = await graphGet(
-        `/${PAGE_ID}?fields=followers_count`
+        `/${credentials.pageId}?fields=followers_count`,
+        credentials
     );
 
     return Number(data.followers_count ?? 0);
@@ -211,10 +417,11 @@ export async function fetchFacebookFollowers(): Promise<number> {
 // ---------------------------------------------------------------------------
 
 export async function fetchInstagramFollowers(): Promise<number> {
-    await requireEnv("instagram");
+    const credentials = await requireEnv("instagram");
 
     const data = await graphGet(
-        `/${IG_BUSINESS_ID}?fields=followers_count`
+        `/${credentials.instagramBusinessId}?fields=followers_count`,
+        credentials
     );
 
     return Number(data.followers_count ?? 0);
@@ -227,16 +434,21 @@ export async function fetchInstagramFollowers(): Promise<number> {
 export async function publishToFacebook(
     message: string
 ): Promise<{ id: string }> {
-    await requireEnv("page");
+    const credentials = await requireEnv("page");
 
     const data = await graphPost(
-        `/${PAGE_ID}/feed`,
-        { message }
+        `/${credentials.pageId}/feed`,
+        { message },
+        credentials
     );
 
-    return {
-        id: data.id,
-    };
+    if (!data.id) {
+        throw new Error(
+            "Facebook did not return a published post ID."
+        );
+    }
+
+    return { id: data.id };
 }
 
 // ---------------------------------------------------------------------------
@@ -247,126 +459,65 @@ export async function publishToInstagram(
     caption: string,
     imageUrl?: string | null
 ): Promise<{ id: string }> {
-    await requireEnv("instagram");
+    const credentials = await requireEnv("instagram");
 
     if (!imageUrl) {
         throw new Error(
-            "Instagram publishing requires a media_url (public image URL)"
+            "Instagram publishing requires a publicly accessible image URL."
         );
     }
 
     const container = await graphPost(
-        `/${IG_BUSINESS_ID}/media`,
+        `/${credentials.instagramBusinessId}/media`,
         {
             image_url: imageUrl,
             caption,
-        }
+        },
+        credentials
     );
 
     const creationId: string | undefined = container.id;
 
     if (!creationId) {
         throw new Error(
-            "Instagram media container creation returned no id"
+            "Instagram media container creation returned no ID."
         );
     }
 
     const published = await graphPost(
-        `/${IG_BUSINESS_ID}/media_publish`,
-        {
-            creation_id: creationId,
-        }
+        `/${credentials.instagramBusinessId}/media_publish`,
+        { creation_id: creationId },
+        credentials
     );
 
-    return {
-        id: published.id,
-    };
+    if (!published.id) {
+        throw new Error(
+            "Instagram did not return a published media ID."
+        );
+    }
+
+    return { id: published.id };
 }
 
 // ---------------------------------------------------------------------------
-// FACEBOOK DATA INTERFACE
+// OPTIONAL GRAPH GET
+// Use only for data that should not make the whole request fail.
 // ---------------------------------------------------------------------------
 
-export interface FacebookPageData {
-    name: string;
-    followers: number;
-    reach: number;
-    impressions: number;
-    engagement: number;
-
-    posts: Array<{
-        id: string;
-        content: string;
-        createdTime: string;
-
-        metrics: {
-            likes: number;
-            comments: number;
-            shares: number;
-        };
-    }>;
-}
-
-// ---------------------------------------------------------------------------
-// INSTAGRAM DATA INTERFACE
-// ---------------------------------------------------------------------------
-
-export interface InstagramAccountData {
-    username: string;
-    followers: number;
-    reach: number;
-    impressions: number;
-    profileViews: number;
-
-    posts: Array<{
-        id: string;
-        content: string;
-        createdTime: string;
-
-        metrics: {
-            likes: number;
-            comments: number;
-        };
-    }>;
-}
-
-// ---------------------------------------------------------------------------
-// META OVERVIEW INTERFACE
-// ---------------------------------------------------------------------------
-
-export interface MetaOverview {
-    kpis: {
-        followers: number;
-        reach: number;
-        engagement: number;
-        impressions: number;
-        engagementRate: number;
-    };
-
-    facebook: FacebookPageData | null;
-    instagram: InstagramAccountData | null;
-
-    recent: Array<{
-        id: string;
-        content: string;
-        platform: "facebook" | "instagram";
-        createdTime: string;
-        metrics: any;
-    }>;
-
-    fetchedAt: string;
-}
-
-// ---------------------------------------------------------------------------
-// SAFE GRAPH GET
-// ---------------------------------------------------------------------------
-
-async function tryGraphGet(path: string): Promise<any[]> {
+async function tryGraphGet(
+    path: string,
+    credentials: MetaRequestCredentials
+): Promise<any[]> {
     try {
-        const data = await graphGet(path);
+        const data = await graphGet(path, credentials);
         return data.data || [];
     } catch (error) {
-        console.error("Meta Graph request failed:", error);
+        console.error(
+            "[META OPTIONAL REQUEST FAILED]",
+            path,
+            error instanceof Error ? error.message : error
+        );
+
         return [];
     }
 }
@@ -390,15 +541,25 @@ function sumMetric(
     );
 }
 
+function hasMetric(
+    insights: any[],
+    name: string
+): boolean {
+    return insights.some(
+        (item) => item.name === name
+    );
+}
+
 // ---------------------------------------------------------------------------
 // FACEBOOK PAGE DATA
 // ---------------------------------------------------------------------------
 
 export async function fetchFacebookPageData(): Promise<FacebookPageData> {
-    await requireEnv("page");
+    const credentials = await requireEnv("page");
 
     const page = await graphGet(
-        `/${PAGE_ID}?fields=name,followers_count`
+        `/${credentials.pageId}?fields=name,followers_count`,
+        credentials
     );
 
     const since = Math.floor(
@@ -407,45 +568,45 @@ export async function fetchFacebookPageData(): Promise<FacebookPageData> {
 
     const until = Math.floor(Date.now() / 1000);
 
-    const insights = await tryGraphGet(
-        `/${PAGE_ID}/insights?metric=page_post_engagements,page_impressions,page_impressions_unique&period=day&since=${since}&until=${until}`
+    // This is the verified Facebook metric.
+    // Do not replace it with page_impressions or page_post_engagements.
+    const insightsData = await graphGet(
+        `/${credentials.pageId}/insights?metric=page_media_view&period=day&since=${since}&until=${until}`,
+        credentials
     );
 
+    const insights = insightsData.data ?? [];
+
+    // Posts are optional. A posts permission error should not invalidate
+    // the verified Page insights request.
     const postsData = await tryGraphGet(
-        `/${PAGE_ID}/posts?fields=id,message,created_time,shares,likes.summary(true),comments.summary(true)&limit=10`
+        `/${credentials.pageId}/posts?fields=id,message,created_time,shares,likes.summary(true),comments.summary(true)&limit=10`,
+        credentials
     );
 
     return {
         name: page.name || "",
+        followers: Number(page.followers_count ?? 0),
+        views: sumMetric(insights, "page_media_view"),
 
-        followers: Number(
-            page.followers_count ?? 0
-        ),
-
-        engagement: sumMetric(
-            insights,
-            "page_post_engagements"
-        ),
-
-        impressions: sumMetric(
-            insights,
-            "page_impressions"
-        ),
-
-        reach: sumMetric(
-            insights,
-            "page_impressions_unique"
-        ),
+        // These metrics are not being requested here. Null means
+        // unavailable, not zero.
+        reach: null,
+        impressions: null,
+        engagement: null,
 
         posts: postsData.map((post: any) => ({
             id: post.id,
             content: post.message || "",
-            createdTime: post.created_time,
-
+            createdTime: post.created_time || "",
             metrics: {
-                likes: post.likes?.summary?.total_count ?? 0,
-                comments: post.comments?.summary?.total_count ?? 0,
-                shares: post.shares?.count ?? 0,
+                likes: Number(
+                    post.likes?.summary?.total_count ?? 0
+                ),
+                comments: Number(
+                    post.comments?.summary?.total_count ?? 0
+                ),
+                shares: Number(post.shares?.count ?? 0),
             },
         })),
     };
@@ -456,10 +617,11 @@ export async function fetchFacebookPageData(): Promise<FacebookPageData> {
 // ---------------------------------------------------------------------------
 
 export async function fetchInstagramAccountData(): Promise<InstagramAccountData> {
-    await requireEnv("instagram");
+    const credentials = await requireEnv("instagram");
 
     const account = await graphGet(
-        `/${IG_BUSINESS_ID}?fields=username,followers_count`
+        `/${credentials.instagramBusinessId}?fields=username,followers_count`,
+        credentials
     );
 
     const since = Math.floor(
@@ -468,51 +630,38 @@ export async function fetchInstagramAccountData(): Promise<InstagramAccountData>
 
     const until = Math.floor(Date.now() / 1000);
 
-    // Impressions is deprecated on some accounts.
-    // Retry without impressions when unavailable.
-
-    let insights = await tryGraphGet(
-        `/${IG_BUSINESS_ID}/insights?metric=reach,impressions,profile_views&period=day&since=${since}&until=${until}`
+    // Request only the metrics currently used by this integration.
+    const insightsData = await graphGet(
+        `/${credentials.instagramBusinessId}/insights?metric=reach,profile_views&period=day&since=${since}&until=${until}`,
+        credentials
     );
 
-    if (
-        !insights.find(
-            (item: any) => item.name === "impressions"
-        )
-    ) {
-        insights = await tryGraphGet(
-            `/${IG_BUSINESS_ID}/insights?metric=reach,profile_views&period=day&since=${since}&until=${until}`
-        );
-    }
+    const insights = insightsData.data ?? [];
 
     const mediaData = await tryGraphGet(
-        `/${IG_BUSINESS_ID}/media?fields=id,caption,timestamp,like_count,comments_count&limit=10`
+        `/${credentials.instagramBusinessId}/media?fields=id,caption,timestamp,like_count,comments_count&limit=10`,
+        credentials
     );
 
     return {
         username: account.username || "",
+        followers: Number(account.followers_count ?? 0),
 
-        followers: Number(
-            account.followers_count ?? 0
-        ),
+        reach: hasMetric(insights, "reach")
+            ? sumMetric(insights, "reach")
+            : null,
 
-        reach: sumMetric(insights, "reach"),
+        // Impressions are not requested, so do not report a false zero.
+        impressions: null,
 
-        impressions: sumMetric(
-            insights,
-            "impressions"
-        ),
-
-        profileViews: sumMetric(
-            insights,
-            "profile_views"
-        ),
+        profileViews: hasMetric(insights, "profile_views")
+            ? sumMetric(insights, "profile_views")
+            : null,
 
         posts: mediaData.map((media: any) => ({
             id: media.id,
             content: media.caption || "",
-            createdTime: media.timestamp,
-
+            createdTime: media.timestamp || "",
             metrics: {
                 likes: Number(media.like_count ?? 0),
                 comments: Number(media.comments_count ?? 0),
@@ -537,9 +686,29 @@ export async function fetchMetaOverview(): Promise<MetaOverview> {
     const igData =
         ig.status === "fulfilled" ? ig.value : null;
 
+    if (!fbData && !igData) {
+        const fbError =
+            fb.status === "rejected" ? fb.reason : null;
+
+        const igError =
+            ig.status === "rejected" ? ig.reason : null;
+
+        throw new Error(
+            `Both Meta platforms failed. Facebook: ${fbError instanceof Error
+                ? fbError.message
+                : "Unavailable"
+            }. Instagram: ${igError instanceof Error
+                ? igError.message
+                : "Unavailable"
+            }.`
+        );
+    }
+
     const followers =
         (fbData?.followers ?? 0) +
         (igData?.followers ?? 0);
+
+    const views = fbData?.views ?? 0;
 
     const reach =
         (fbData?.reach ?? 0) +
@@ -549,15 +718,14 @@ export async function fetchMetaOverview(): Promise<MetaOverview> {
         (fbData?.impressions ?? 0) +
         (igData?.impressions ?? 0);
 
-    const instagramEngagement = (
-        igData?.posts || []
-    ).reduce(
-        (acc, post) =>
-            acc +
-            post.metrics.likes +
-            post.metrics.comments,
-        0
-    );
+    const instagramEngagement =
+        (igData?.posts || []).reduce(
+            (acc, post) =>
+                acc +
+                post.metrics.likes +
+                post.metrics.comments,
+            0
+        );
 
     const engagement =
         (fbData?.engagement ?? 0) +
@@ -597,16 +765,15 @@ export async function fetchMetaOverview(): Promise<MetaOverview> {
     return {
         kpis: {
             followers,
+            views,
             reach,
             engagement,
             impressions,
             engagementRate,
         },
-
         facebook: fbData,
         instagram: igData,
         recent,
-
         fetchedAt: new Date().toISOString(),
     };
 }
@@ -615,62 +782,44 @@ export async function fetchMetaOverview(): Promise<MetaOverview> {
 // PAGINATED GRAPH GET
 // ---------------------------------------------------------------------------
 
-async function graphGetAll(path: string): Promise<any[]> {
-    await ensureMetaCredentials();
-
+async function graphGetAll(
+    path: string,
+    credentials: MetaRequestCredentials
+): Promise<any[]> {
     const out: any[] = [];
 
-    let url: string | null =
-        `${GRAPH}${path}${path.includes("?") ? "&" : "?"}access_token=${encodeURIComponent(ACCESS_TOKEN)}`;
+    let url: string | null = `${GRAPH}${path}`;
 
     while (url) {
-        const res = await fetch(url);
+        const currentUrl: string = url;
 
-        const data: any = await res.json().catch(
-            () => ({})
-        );
+        try {
+            const response = await fetch(currentUrl, {
+                method: "GET",
+                headers: {
+                    Authorization: `Bearer ${credentials.accessToken}`,
+                    Accept: "application/json",
+                },
+            });
 
-        if (!res.ok || data?.error) {
-            throw new Error(
-                data?.error?.message ||
-                `Graph GET ${path} failed (${res.status})`
+            const data = await parseGraphResponse(
+                response,
+                path,
+                "GET"
             );
+
+            out.push(...(data.data ?? []));
+            url = data.paging?.next ?? null;
+        } catch (error) {
+            if (!(error instanceof MetaGraphError)) {
+                logMetaError("GET", path, error);
+            }
+
+            throw error;
         }
-
-        out.push(...(data.data ?? []));
-
-        url = data.paging?.next ?? null;
     }
 
     return out;
-}
-
-// ---------------------------------------------------------------------------
-// META CONFIGURED STATUS
-// ---------------------------------------------------------------------------
-
-// Retained for existing callers.
-// Use getMetaStatus() from metaCredentials.ts when you need
-// the actual database-backed connection status.
-
-export function metaConfigured() {
-    return {
-        facebook: Boolean(PAGE_ID && ACCESS_TOKEN),
-        instagram: Boolean(IG_BUSINESS_ID && ACCESS_TOKEN),
-    };
-}
-
-// ---------------------------------------------------------------------------
-// META COMMENT INTERFACE
-// ---------------------------------------------------------------------------
-
-export interface MetaComment {
-    id: string;
-    author: string;
-    message: string;
-    createdTime: string;
-    permalink?: string | null;
-    parentId?: string | null;
 }
 
 // ---------------------------------------------------------------------------
@@ -680,17 +829,18 @@ export interface MetaComment {
 export async function fetchFacebookComments(
     postId: string
 ): Promise<MetaComment[]> {
-    await requireEnv("page");
+    const credentials = await requireEnv("page");
 
     const rows = await graphGetAll(
-        `/${postId}/comments?fields=id,message,from,created_time,permalink_url,parent&limit=100`
+        `/${encodeURIComponent(postId)}/comments?fields=id,message,from,created_time,permalink_url,parent&limit=100`,
+        credentials
     );
 
     return rows.map((comment: any) => ({
         id: comment.id,
         author: comment.from?.name || "Facebook user",
         message: comment.message || "",
-        createdTime: comment.created_time,
+        createdTime: comment.created_time || "",
         permalink: comment.permalink_url ?? null,
         parentId: comment.parent?.id ?? null,
     }));
@@ -703,22 +853,27 @@ export async function fetchFacebookComments(
 export async function fetchFacebookCommentById(
     commentId: string
 ): Promise<MetaComment | null> {
-    await requireEnv("page");
+    const credentials = await requireEnv("page");
 
     try {
         const comment = await graphGet(
-            `/${commentId}?fields=id,message,from,created_time,permalink_url,parent`
+            `/${encodeURIComponent(commentId)}?fields=id,message,from,created_time,permalink_url,parent`,
+            credentials
         );
 
         return {
             id: comment.id,
             author: comment.from?.name || "Facebook user",
             message: comment.message || "",
-            createdTime: comment.created_time,
+            createdTime: comment.created_time || "",
             permalink: comment.permalink_url ?? null,
             parentId: comment.parent?.id ?? null,
         };
-    } catch {
+    } catch (error) {
+        console.error(
+            "Could not fetch Facebook comment:",
+            error
+        );
         return null;
     }
 }
@@ -730,10 +885,11 @@ export async function fetchFacebookCommentById(
 export async function fetchInstagramComments(
     mediaId: string
 ): Promise<MetaComment[]> {
-    await requireEnv("instagram");
+    const credentials = await requireEnv("instagram");
 
     const rows = await graphGetAll(
-        `/${mediaId}/comments?fields=id,text,username,timestamp,replies{id,text,username,timestamp}&limit=100`
+        `/${encodeURIComponent(mediaId)}/comments?fields=id,text,username,timestamp,replies{id,text,username,timestamp}&limit=100`,
+        credentials
     );
 
     const out: MetaComment[] = [];
@@ -743,7 +899,7 @@ export async function fetchInstagramComments(
             id: comment.id,
             author: comment.username || "Instagram user",
             message: comment.text || "",
-            createdTime: comment.timestamp,
+            createdTime: comment.timestamp || "",
         });
 
         for (const reply of comment.replies?.data ?? []) {
@@ -751,7 +907,7 @@ export async function fetchInstagramComments(
                 id: reply.id,
                 author: reply.username || "Instagram user",
                 message: reply.text || "",
-                createdTime: reply.timestamp,
+                createdTime: reply.timestamp || "",
                 parentId: comment.id,
             });
         }
@@ -767,20 +923,25 @@ export async function fetchInstagramComments(
 export async function fetchInstagramCommentById(
     commentId: string
 ): Promise<MetaComment | null> {
-    await requireEnv("instagram");
+    const credentials = await requireEnv("instagram");
 
     try {
         const comment = await graphGet(
-            `/${commentId}?fields=id,text,username,timestamp,media`
+            `/${encodeURIComponent(commentId)}?fields=id,text,username,timestamp,media`,
+            credentials
         );
 
         return {
             id: comment.id,
             author: comment.username || "Instagram user",
             message: comment.text || "",
-            createdTime: comment.timestamp,
+            createdTime: comment.timestamp || "",
         };
-    } catch {
+    } catch (error) {
+        console.error(
+            "Could not fetch Instagram comment:",
+            error
+        );
         return null;
     }
 }
@@ -793,16 +954,21 @@ export async function replyToFacebookComment(
     commentId: string,
     message: string
 ): Promise<{ id: string }> {
-    await requireEnv("page");
+    const credentials = await requireEnv("page");
 
     const data = await graphPost(
-        `/${commentId}/comments`,
-        { message }
+        `/${encodeURIComponent(commentId)}/comments`,
+        { message },
+        credentials
     );
 
-    return {
-        id: data.id as string,
-    };
+    if (!data.id) {
+        throw new Error(
+            "Facebook did not return a comment reply ID."
+        );
+    }
+
+    return { id: data.id as string };
 }
 
 // ---------------------------------------------------------------------------
@@ -813,14 +979,19 @@ export async function replyToInstagramComment(
     commentId: string,
     message: string
 ): Promise<{ id: string }> {
-    await requireEnv("instagram");
+    const credentials = await requireEnv("instagram");
 
     const data = await graphPost(
-        `/${commentId}/replies`,
-        { message }
+        `/${encodeURIComponent(commentId)}/replies`,
+        { message },
+        credentials
     );
 
-    return {
-        id: data.id as string,
-    };
+    if (!data.id) {
+        throw new Error(
+            "Instagram did not return a comment reply ID."
+        );
+    }
+
+    return { id: data.id as string };
 }

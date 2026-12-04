@@ -1,22 +1,28 @@
+
 import { useEffect, useState } from "react";
 import { api } from "../lib/api";
 import { useToast } from "../components/Toast";
 import { Spinner } from "../components/Spinner";
 
 interface Status {
-    meta: { connected: boolean; facebook: { connected: boolean; pageId?: string }; instagram: { connected: boolean; businessId?: string } };
+    meta: {
+        connected: boolean;
+        facebook: { connected: boolean; pageId?: string };
+        instagram: { connected: boolean; businessId?: string };
+    };
     ai: { configured: boolean; model: string | null };
 }
 
 interface Account {
-    id: string; platform: string; name: string; handle: string;
-    status: string; followers: number; publishing_enabled: boolean; last_synced_at: string | null;
+    id: string;
+    platform: string;
+    name: string;
+    handle: string;
+    status: string;
+    followers: number;
+    publishing_enabled: boolean;
+    last_synced_at: string | null;
 }
-
-/* ------------------------------------------------------------------ */
-/*  Shared presentational helpers — kept in sync with Dashboard.tsx   */
-/*  (extract to src/components/ui.tsx and import from both, ideally). */
-/* ------------------------------------------------------------------ */
 
 const STATUS_COLORS: Record<string, { color: string; soft: string }> = {
     connected: { color: "#059669", soft: "rgba(5,150,105,.12)" },
@@ -34,10 +40,25 @@ const STATUS_COLORS: Record<string, { color: string; soft: string }> = {
     error: { color: "#dc2626", soft: "rgba(220,38,38,.12)" },
 };
 
-const DEFAULT_STATUS = { color: "#6b7280", soft: "rgba(107,114,128,.14)" };
-const statusColor = (s: string) => STATUS_COLORS[(s || "").toLowerCase()] ?? DEFAULT_STATUS;
+const DEFAULT_STATUS = {
+    color: "#6b7280",
+    soft: "rgba(107,114,128,.14)",
+};
 
-function IconBadge({ icon, color, soft, size = 40 }: { icon: string; color: string; soft: string; size?: number }) {
+const statusColor = (s: string) =>
+    STATUS_COLORS[(s || "").toLowerCase()] ?? DEFAULT_STATUS;
+
+function IconBadge({
+    icon,
+    color,
+    soft,
+    size = 40,
+}: {
+    icon: string;
+    color: string;
+    soft: string;
+    size?: number;
+}) {
     return (
         <span
             aria-hidden="true"
@@ -61,6 +82,7 @@ function IconBadge({ icon, color, soft, size = 40 }: { icon: string; color: stri
 
 function StatusPill({ status }: { status: string }) {
     const c = statusColor(status);
+
     return (
         <span
             className="pill"
@@ -74,15 +96,36 @@ function StatusPill({ status }: { status: string }) {
                 gap: ".3rem",
             }}
         >
-            <i className="bi bi-circle-fill" style={{ fontSize: ".45rem" }} aria-hidden="true" />
+            <i
+                className="bi bi-circle-fill"
+                style={{ fontSize: ".45rem" }}
+                aria-hidden="true"
+            />
             {status}
         </span>
     );
 }
 
-function CardTitle({ icon, color, soft, children }: { icon: string; color: string; soft: string; children: React.ReactNode }) {
+function CardTitle({
+    icon,
+    color,
+    soft,
+    children,
+}: {
+    icon: string;
+    color: string;
+    soft: string;
+    children: React.ReactNode;
+}) {
     return (
-        <h3 style={{ display: "flex", alignItems: "center", gap: ".55rem", margin: 0 }}>
+        <h3
+            style={{
+                display: "flex",
+                alignItems: "center",
+                gap: ".55rem",
+                margin: 0,
+            }}
+        >
             <IconBadge icon={icon} color={color} soft={soft} size={28} />
             {children}
         </h3>
@@ -139,13 +182,22 @@ function Switch({
     );
 }
 
-/* ------------------------------------------------------------------ */
-/*  Platform config                                                    */
-/* ------------------------------------------------------------------ */
-
-const PLATFORM_META: Record<string, { icon: string; color: string; soft: string; label: string }> = {
-    facebook: { icon: "bi-facebook", color: "#1877f2", soft: "rgba(24,119,242,.12)", label: "Facebook" },
-    instagram: { icon: "bi-instagram", color: "#e1306c", soft: "rgba(225,48,108,.12)", label: "Instagram" },
+const PLATFORM_META: Record<
+    string,
+    { icon: string; color: string; soft: string; label: string }
+> = {
+    facebook: {
+        icon: "bi-facebook",
+        color: "#1877f2",
+        soft: "rgba(24,119,242,.12)",
+        label: "Facebook",
+    },
+    instagram: {
+        icon: "bi-instagram",
+        color: "#e1306c",
+        soft: "rgba(225,48,108,.12)",
+        label: "Instagram",
+    },
 };
 
 const platformMeta = (p: string) =>
@@ -156,15 +208,15 @@ const platformMeta = (p: string) =>
         label: p,
     };
 
-/* ------------------------------------------------------------------ */
-/*  Component                                                          */
-/* ------------------------------------------------------------------ */
-
 export function Integrations() {
     const [status, setStatus] = useState<Status | null>(null);
     const [accounts, setAccounts] = useState<Account[] | null>(null);
+
     const [insights, setInsights] = useState<any>(null);
     const [busy, setBusy] = useState(false);
+    const [loadingPage, setLoadingPage] = useState(true);
+    const [insightsError, setInsightsError] = useState<string | null>(null);
+
     const toast = useToast();
 
     async function load() {
@@ -173,73 +225,188 @@ export function Integrations() {
                 api.get<Status>("/integrations/status"),
                 api.get<Account[]>("/accounts"),
             ]);
+
             setStatus(s);
             setAccounts(a);
         } catch (e: any) {
-            toast.push(e.error, "error");
+            console.error("Integrations loading error:", e);
+
+            toast.push(
+                e?.error || e?.message || "Failed to load integrations",
+                "error"
+            );
+        } finally {
+            setLoadingPage(false);
         }
     }
-    useEffect(() => { load(); }, []);
 
-    if (!status || !accounts) return <Spinner />;
+    useEffect(() => {
+        void load();
+    }, []);
 
     async function togglePublish(a: Account) {
         try {
-            await api.patch(`/accounts/${a.id}`, { publishing_enabled: !a.publishing_enabled });
-            toast.push(`${a.handle} publishing ${!a.publishing_enabled ? "enabled" : "disabled"}`);
-            load();
+            await api.patch(`/accounts/${a.id}`, {
+                publishing_enabled: !a.publishing_enabled,
+            });
+
+            toast.push(
+                `${a.handle} publishing ${!a.publishing_enabled ? "enabled" : "disabled"
+                }`
+            );
+
+            await load();
         } catch (e: any) {
-            toast.push(e.error, "error");
+            console.error("Publishing update error:", e);
+
+            toast.push(
+                e?.error || e?.message || "Failed to update publishing",
+                "error"
+            );
         }
     }
 
     async function fetchInsights() {
+        if (busy) return;
+
+        console.log("Pull Live Insights clicked");
+
         setBusy(true);
+        setInsightsError(null);
+
         try {
-            setInsights(await api.get("/integrations/meta/insights"));
-            toast.push("Insights loaded");
+            console.log("Requesting: /integrations/meta/insights");
+
+            const result = await api.get<any>(
+                "/integrations/meta/insights"
+            );
+
+            console.log("Meta insights response:", result);
+
+            setInsights(result);
+
+            toast.push("Live insights loaded successfully", "success");
         } catch (e: any) {
-            toast.push(e.error, "error");
+            console.error("Meta insights request failed:", e);
+
+            const message =
+                e?.error ||
+                e?.message ||
+                "Unable to retrieve Meta insights. Check the backend logs.";
+
+            setInsightsError(message);
+
+            toast.push(message, "error");
         } finally {
             setBusy(false);
         }
     }
 
+    if (loadingPage) {
+        return <Spinner />;
+    }
+
+    if (!status || !accounts) {
+        return (
+            <div className="card">
+                <p className="muted">
+                    Unable to load integrations. Refresh the page and check
+                    the backend logs if the problem continues.
+                </p>
+                <button
+                    type="button"
+                    className="btn-sm"
+                    onClick={() => {
+                        setLoadingPage(true);
+                        void load();
+                    }}
+                >
+                    Retry
+                </button>
+            </div>
+        );
+    }
+
     const metaRows = [
-        { key: "facebook" as const, label: "Facebook Page", connected: status.meta.facebook.connected, id: status.meta.facebook.pageId },
-        { key: "instagram" as const, label: "Instagram Business", connected: status.meta.instagram.connected, id: status.meta.instagram.businessId },
+        {
+            key: "facebook" as const,
+            label: "Facebook Page",
+            connected: status.meta.facebook.connected,
+            id: status.meta.facebook.pageId,
+        },
+        {
+            key: "instagram" as const,
+            label: "Instagram Business",
+            connected: status.meta.instagram.connected,
+            id: status.meta.instagram.businessId,
+        },
     ];
 
     return (
         <>
-            {/* Integration cards ------------------------------------------------ */}
             <div className="grid cols-2">
-                {/* Meta ------------------------------------------------------ */}
+                {/* META INTEGRATION */}
                 <div className="card">
                     <div className="card-header">
-                        <CardTitle icon="bi-meta" color="#1d4ed8" soft="rgba(29,78,216,.12)">
+                        <CardTitle
+                            icon="bi-meta"
+                            color="#1d4ed8"
+                            soft="rgba(29,78,216,.12)"
+                        >
                             Meta
                         </CardTitle>
-                        <StatusPill status={status.meta.connected ? "connected" : "disconnected"} />
+
+                        <StatusPill
+                            status={
+                                status.meta.connected
+                                    ? "connected"
+                                    : "disconnected"
+                            }
+                        />
                     </div>
 
                     {metaRows.map((p) => {
                         const m = PLATFORM_META[p.key];
+
                         return (
                             <div
                                 key={p.key}
                                 className="row"
-                                style={{ padding: ".7rem 0", borderBottom: "1px solid var(--line)" }}
+                                style={{
+                                    padding: ".7rem 0",
+                                    borderBottom: "1px solid var(--line)",
+                                }}
                             >
-                                <IconBadge icon={m.icon} color={m.color} soft={m.soft} size={32} />
+                                <IconBadge
+                                    icon={m.icon}
+                                    color={m.color}
+                                    soft={m.soft}
+                                    size={32}
+                                />
+
                                 <div>
-                                    <div style={{ fontWeight: 600 }}>{p.label}</div>
+                                    <div style={{ fontWeight: 600 }}>
+                                        {p.label}
+                                    </div>
+
                                     <div className="muted small">
-                                        {p.connected ? (p.id ? `ID: ${p.id}` : "Connected") : "Not connected"}
+                                        {p.connected
+                                            ? p.id
+                                                ? `ID: ${p.id}`
+                                                : "Connected"
+                                            : "Not connected"}
                                     </div>
                                 </div>
+
                                 <div className="spacer" />
-                                <StatusPill status={p.connected ? "connected" : "disconnected"} />
+
+                                <StatusPill
+                                    status={
+                                        p.connected
+                                            ? "connected"
+                                            : "disconnected"
+                                    }
+                                />
                             </div>
                         );
                     })}
@@ -256,49 +423,136 @@ export function Integrations() {
                         Configure credentials in <code>.env</code>
                     </div>
 
+                    {/* LIVE INSIGHTS BUTTON */}
                     <div style={{ marginTop: ".85rem" }}>
                         <button
+                            type="button"
                             className="btn-sm"
                             onClick={fetchInsights}
-                            disabled={busy || !status.meta.connected}
+                            disabled={busy}
+                            aria-busy={busy}
                         >
-                            <i className="bi bi-cloud-download" style={{ marginRight: ".35rem" }} aria-hidden="true" />
-                            {busy ? "Loading…" : "Pull live insights"}
+                            <i
+                                className={`bi ${busy
+                                        ? "bi-arrow-repeat"
+                                        : "bi-cloud-download"
+                                    }`}
+                                style={{ marginRight: ".35rem" }}
+                                aria-hidden="true"
+                            />
+
+                            {busy
+                                ? "Loading insights..."
+                                : "Pull Live Insights"}
                         </button>
 
-                        {insights && (
-                            <pre
+                        {!status.meta.connected && (
+                            <p
                                 className="small"
                                 style={{
-                                    marginTop: "1rem",
-                                    maxHeight: 220,
-                                    overflow: "auto",
-                                    background: "rgba(107,114,128,.06)",
-                                    borderRadius: 8,
-                                    padding: ".75rem",
+                                    color: "#d97706",
+                                    marginTop: ".6rem",
                                 }}
                             >
-                                {JSON.stringify(insights, null, 2)}
-                            </pre>
+                                Meta is currently reported as disconnected.
+                                The request will still be attempted so we can
+                                identify the problem.
+                            </p>
+                        )}
+
+                        {insightsError && (
+                            <div
+                                role="alert"
+                                style={{
+                                    marginTop: "1rem",
+                                    padding: ".75rem",
+                                    borderRadius: 8,
+                                    background: "rgba(220,38,38,.08)",
+                                    color: "#dc2626",
+                                    border: "1px solid rgba(220,38,38,.2)",
+                                }}
+                            >
+                                <strong>Insights error</strong>
+                                <div className="small" style={{ marginTop: 4 }}>
+                                    {insightsError}
+                                </div>
+                            </div>
+                        )}
+
+                        {insights !== null && (
+                            <div style={{ marginTop: "1rem" }}>
+                                <div
+                                    style={{
+                                        display: "flex",
+                                        alignItems: "center",
+                                        justifyContent: "space-between",
+                                        marginBottom: ".5rem",
+                                    }}
+                                >
+                                    <strong>Live Insights Response</strong>
+                                    <button
+                                        type="button"
+                                        className="btn-sm"
+                                        onClick={() => setInsights(null)}
+                                    >
+                                        Clear
+                                    </button>
+                                </div>
+
+                                <pre
+                                    className="small"
+                                    style={{
+                                        maxHeight: 300,
+                                        overflow: "auto",
+                                        whiteSpace: "pre-wrap",
+                                        overflowWrap: "anywhere",
+                                        background: "rgba(107,114,128,.06)",
+                                        borderRadius: 8,
+                                        padding: ".75rem",
+                                    }}
+                                >
+                                    {JSON.stringify(insights, null, 2)}
+                                </pre>
+                            </div>
                         )}
                     </div>
                 </div>
 
-                {/* LLM / model provider -------------------------------------- */}
+                {/* AI MODEL PROVIDER */}
                 <div className="card">
                     <div className="card-header">
-                        <CardTitle icon="bi-stars" color="#7c3aed" soft="rgba(124,58,237,.12)">
+                        <CardTitle
+                            icon="bi-stars"
+                            color="#7c3aed"
+                            soft="rgba(124,58,237,.12)"
+                        >
                             AI model provider
                         </CardTitle>
-                        <StatusPill status={status.ai.configured ? "configured" : "disconnected"} />
+
+                        <StatusPill
+                            status={
+                                status.ai.configured
+                                    ? "configured"
+                                    : "disconnected"
+                            }
+                        />
                     </div>
 
                     <div className="row" style={{ padding: ".7rem 0" }}>
-                        <IconBadge icon="bi-cpu" color="#7c3aed" soft="rgba(124,58,237,.12)" size={32} />
+                        <IconBadge
+                            icon="bi-cpu"
+                            color="#7c3aed"
+                            soft="rgba(124,58,237,.12)"
+                            size={32}
+                        />
+
                         <div>
                             <div style={{ fontWeight: 600 }}>
-                                {status.ai.configured ? status.ai.model ?? "Model configured" : "No model configured"}
+                                {status.ai.configured
+                                    ? status.ai.model ?? "Model configured"
+                                    : "No model configured"}
                             </div>
+
                             <div className="muted small">
                                 {status.ai.configured
                                     ? "OpenAI provider is ready to serve AI features."
@@ -317,23 +571,34 @@ export function Integrations() {
                                 borderRadius: 8,
                             }}
                         >
-                            Optional overrides: <code>OPENAI_MODEL</code>, <code>OPENAI_BASE_URL</code>
+                            Optional overrides: <code>OPENAI_MODEL</code>,{" "}
+                            <code>OPENAI_BASE_URL</code>
                         </div>
                     )}
                 </div>
             </div>
 
-            {/* Accounts --------------------------------------------------------- */}
+            {/* CONNECTED ACCOUNTS */}
             <div className="card mt-2">
                 <div className="card-header">
-                    <CardTitle icon="bi-people-fill" color="#1d4ed8" soft="rgba(29,78,216,.12)">
+                    <CardTitle
+                        icon="bi-people-fill"
+                        color="#1d4ed8"
+                        soft="rgba(29,78,216,.12)"
+                    >
                         Accounts
                     </CardTitle>
-                    <span className="small muted">{accounts.length} connected</span>
+
+                    <span className="small muted">
+                        {accounts.length} connected
+                    </span>
                 </div>
 
                 {accounts.length === 0 && (
-                    <div className="muted small" style={{ padding: "1.25rem 0" }}>
+                    <div
+                        className="muted small"
+                        style={{ padding: "1.25rem 0" }}
+                    >
                         No accounts connected yet.
                     </div>
                 )}
@@ -351,20 +616,41 @@ export function Integrations() {
                                     <th>Last synced</th>
                                 </tr>
                             </thead>
+
                             <tbody>
                                 {accounts.map((a) => {
                                     const m = platformMeta(a.platform);
+
                                     return (
                                         <tr key={a.id}>
                                             <td>
-                                                <div className="row" style={{ gap: ".6rem" }}>
-                                                    <IconBadge icon={m.icon} color={m.color} soft={m.soft} size={32} />
+                                                <div
+                                                    className="row"
+                                                    style={{ gap: ".6rem" }}
+                                                >
+                                                    <IconBadge
+                                                        icon={m.icon}
+                                                        color={m.color}
+                                                        soft={m.soft}
+                                                        size={32}
+                                                    />
+
                                                     <div>
-                                                        <div style={{ fontWeight: 600 }}>{a.name}</div>
-                                                        <div className="muted small">{a.handle}</div>
+                                                        <div
+                                                            style={{
+                                                                fontWeight: 600,
+                                                            }}
+                                                        >
+                                                            {a.name}
+                                                        </div>
+
+                                                        <div className="muted small">
+                                                            {a.handle}
+                                                        </div>
                                                     </div>
                                                 </div>
                                             </td>
+
                                             <td>
                                                 <span
                                                     className="tag"
@@ -378,17 +664,36 @@ export function Integrations() {
                                                     {m.label}
                                                 </span>
                                             </td>
-                                            <td style={{ fontWeight: 600 }}>{a.followers.toLocaleString()}</td>
-                                            <td><StatusPill status={a.status} /></td>
+
+                                            <td style={{ fontWeight: 600 }}>
+                                                {Number(
+                                                    a.followers || 0
+                                                ).toLocaleString()}
+                                            </td>
+
+                                            <td>
+                                                <StatusPill status={a.status} />
+                                            </td>
+
                                             <td>
                                                 <Switch
                                                     checked={a.publishing_enabled}
-                                                    onChange={() => togglePublish(a)}
-                                                    label={`${a.publishing_enabled ? "Disable" : "Enable"} publishing for ${a.handle}`}
+                                                    onChange={() =>
+                                                        togglePublish(a)
+                                                    }
+                                                    label={`${a.publishing_enabled
+                                                            ? "Disable"
+                                                            : "Enable"
+                                                        } publishing for ${a.handle}`}
                                                 />
                                             </td>
+
                                             <td className="muted small">
-                                                {a.last_synced_at ? new Date(a.last_synced_at).toLocaleString() : "—"}
+                                                {a.last_synced_at
+                                                    ? new Date(
+                                                        a.last_synced_at
+                                                    ).toLocaleString()
+                                                    : "—"}
                                             </td>
                                         </tr>
                                     );

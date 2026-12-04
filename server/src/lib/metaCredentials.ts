@@ -1,7 +1,4 @@
 
-import { pgPool } from "./supabase.js";
-import { decryptMetaToken } from "./metaVault.js";
-
 export interface ActiveMetaCredentials {
     connected: boolean;
     pageId: string | null;
@@ -13,71 +10,80 @@ export interface ActiveMetaCredentials {
 }
 
 export async function getMetaCredentials(): Promise<ActiveMetaCredentials> {
-    const result = await pgPool.query(
-        `SELECT
-            facebook_page_id,
-            facebook_page_name,
-            instagram_business_id,
-            instagram_username,
-            page_access_token_encrypted,
-            user_access_token_encrypted,
-            status
-         FROM public.meta_connections
-         WHERE id = 1
-         LIMIT 1`
+    const pageId =
+        process.env.FACEBOOK_PAGE_ID?.trim() || "";
+
+    const pageAccessToken =
+        process.env.FACEBOOK_PAGE_ACCESS_TOKEN?.trim() || "";
+
+    const instagramBusinessId =
+        process.env.INSTAGRAM_BUSINESS_ACCOUNT_ID?.trim() || "";
+
+    const facebookConfigured = Boolean(
+        pageId && pageAccessToken
     );
 
-    const row = result.rows[0];
-
-    if (!row || row.status !== "connected") {
-        return {
-            connected: false,
-            pageId: null,
-            pageName: null,
-            instagramBusinessId: null,
-            instagramUsername: null,
-            pageAccessToken: null,
-            userAccessToken: null,
-        };
-    }
+    const instagramConfigured = Boolean(
+        instagramBusinessId && pageAccessToken
+    );
 
     return {
-        connected: true,
-        pageId: row.facebook_page_id,
-        pageName: row.facebook_page_name,
-        instagramBusinessId: row.instagram_business_id,
-        instagramUsername: row.instagram_username,
-        pageAccessToken: row.page_access_token_encrypted
-            ? decryptMetaToken(row.page_access_token_encrypted)
-            : null,
-        userAccessToken: row.user_access_token_encrypted
-            ? decryptMetaToken(row.user_access_token_encrypted)
-            : null,
+        connected:
+            facebookConfigured || instagramConfigured,
+
+        pageId: pageId || null,
+
+        pageName:
+            process.env.META_PAGE_NAME?.trim() || null,
+
+        instagramBusinessId:
+            instagramBusinessId || null,
+
+        instagramUsername:
+            process.env.INSTAGRAM_USERNAME?.trim() || null,
+
+        pageAccessToken:
+            pageAccessToken || null,
+
+        // This integration uses the Page Access Token.
+        // Never put a User Access Token in this field.
+        userAccessToken: null,
     };
 }
 
 export async function getMetaStatus() {
     const credentials = await getMetaCredentials();
 
+    const facebookConfigured = Boolean(
+        credentials.pageId &&
+        credentials.pageAccessToken
+    );
+
+    const instagramConfigured = Boolean(
+        credentials.instagramBusinessId &&
+        credentials.pageAccessToken
+    );
+
     return {
         connected:
-            credentials.connected &&
-            Boolean(credentials.pageId && credentials.pageAccessToken),
+            facebookConfigured || instagramConfigured,
 
         facebook: {
-            connected:
-                credentials.connected &&
-                Boolean(credentials.pageId && credentials.pageAccessToken),
-            pageId: credentials.pageId || undefined,
-            pageName: credentials.pageName || undefined,
+            connected: facebookConfigured,
+            configured: facebookConfigured,
+            pageId:
+                credentials.pageId || undefined,
+            pageName:
+                credentials.pageName || undefined,
         },
 
         instagram: {
-            connected:
-                credentials.connected &&
-                Boolean(credentials.instagramBusinessId && credentials.pageAccessToken),
-            businessId: credentials.instagramBusinessId || undefined,
-            username: credentials.instagramUsername || undefined,
+            connected: instagramConfigured,
+            configured: instagramConfigured,
+            businessId:
+                credentials.instagramBusinessId || undefined,
+            username:
+                credentials.instagramUsername || undefined,
         },
     };
 }
