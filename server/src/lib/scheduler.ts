@@ -1,4 +1,4 @@
-// lib/scheduler.ts
+
 import { supabaseAdmin } from "./supabase.js";
 import {
     publishToFacebook,
@@ -6,17 +6,53 @@ import {
     metaConfigured,
 } from "./meta.js";
 
-const CHECK_INTERVAL_MS = 30_000; // every 30s
+const CHECK_INTERVAL_MS = 30_000;
+
+type PublishStatus =
+    | "published"
+    | "failed"
+    | "partially_published";
+
+interface PlatformResult {
+    id?: string;
+    error?: string;
+}
 
 interface PublishOutcome {
     id: string;
-    status: "published" | "failed" | "needs_review";
-    results: Record<string, { id?: string; error?: string }>;
+    status: PublishStatus;
+    results: Record<string, PlatformResult>;
+}
+
+type ExternalIds = Record<string, PlatformResult>;
+
+function getExternalIds(value: unknown): ExternalIds {
+    if (!value || typeof value !== "object" || Array.isArray(value)) {
+        return {};
+    }
+
+    return value as ExternalIds;
+}
+
+function hasPublishedSuccessfully(result: PlatformResult | undefined) {
+    return typeof result?.id === "string" && result.id.length > 0;
+}
+
+function getPublishError(results: ExternalIds): string | null {
+    const errors = Object.fromEntries(
+        Object.entries(results)
+            .filter(([, result]) => result.error)
+            .map(([platform, result]) => [platform, result.error])
+    );
+
+    return Object.keys(errors).length > 0
+        ? JSON.stringify(errors)
+        : null;
 }
 
 /**
- * Find every scheduled post whose time has come, atomically claim it,
- * then publish to each requested platform.
+ * Find scheduled posts whose scheduled time has arrived.
+ * Each post is atomically claimed before publishing.
  */
 export async function processDueScheduledPosts(): Promise<PublishOutcome[]> {
     const now = new Date().toISOString();
@@ -34,14 +70,14 @@ export async function processDueScheduledPosts(): Promise<PublishOutcome[]> {
         console.error("[scheduler] due-post query failed:", error.message);
         return [];
     }
+
     if (!candidates?.length) return [];
 
     const outcomes: PublishOutcome[] = [];
 
     for (const { id } of candidates) {
-        // Atomic claim: update only if still 'scheduled'.
-        // Two workers racing → only one wins.
-        const { data: post, error: claimErr } = await supabaseAdmin
+        // Only one scheduler worker can claim a scheduled post.
+        const { data: post, error: claimError } = await supabaseAdmin
             .from("posts")
             .update({ status: "publishing" })
             .eq("id", id)
@@ -49,127 +85,244 @@ export async function processDueScheduledPosts(): Promise<PublishOutcome[]> {
             .select("*")
             .maybeSingle();
 
-        if (claimErr) {
-            console.error(`[scheduler] claim ${id} failed:`, claimErr.message);
+        if (claimError) {
+            console.error(
+                `[scheduler] claim ${id} failed:`,
+                claimError.message
+            );
             continue;
         }
-        if (!post) continue; // someone else got it
+
+        if (!post) continue;
 
         try {
-            outcomes.push(await publishOne(post));
-        } catch (e: any) {
-            const msg = e?.message ?? String(e);
-            console.error(`[scheduler] publish ${id} threw:`, msg);
-            await supabaseAdmin
+            const outcome = await publishOne(post);
+            outcomes.push(outcome);
+        } catch (error: unknown) {
+            const message =
+                error instanceof Error ? error.message : String(error);
+
+            console.error(`[scheduler] unexpected error for ${id}:`, message);
+
+            const { error: updateError } = await supabaseAdmin
                 .from("posts")
-                .update({ status: "failed", publish_error: msg })
+                .update({
+                    status: "failed",
+                    publish_error: message,
+                })
                 .eq("id", id);
-            outcomes.push({ id, status: "failed", results: { _: { error: msg } } });
+
+            if (updateError) {
+                console.error(
+                    `[scheduler] could not save failure for ${id}:`,
+                    updateError.message
+                );
+            }
+
+            outcomes.push({
+                id,
+                status: "failed",
+                results: { scheduler: { error: message } },
+            });
         }
     }
 
     return outcomes;
 }
 
+/**
+ * Publish a post to its requested platforms.
+ *
+ * Previously successful platform IDs are retained and skipped on retry.
+ * This prevents duplicate publishing after a partial failure.
+ */
 async function publishOne(post: any): Promise<PublishOutcome> {
-    const platforms: string[] = Array.isArray(post.platforms) ? post.platforms : [];
-    const results: Record<string, { id?: string; error?: string }> = {};
+    const platforms: string[] = Array.isArray(post.platforms)
+        ? post.platforms
+        : [];
+
+    const results: ExternalIds = {
+        ...getExternalIds(post.external_ids),
+    };
+
     let success = 0;
     let failure = 0;
 
     for (const platform of platforms) {
+        // Do not publish again to a platform that already succeeded.
+        if (hasPublishedSuccessfully(results[platform])) {
+            success++;
+            continue;
+        }
+
         try {
             if (platform === "facebook") {
-                if (!metaConfigured().facebook) throw new Error("Facebook not configured");
-                const r = await publishToFacebook(post.content);
-                results.facebook = { id: r.id };
+                if (!metaConfigured().facebook) {
+                    throw new Error("Facebook is not configured");
+                }
+
+                const result = await publishToFacebook(post.content);
+
+                results.facebook = { id: result.id };
                 success++;
             } else if (platform === "instagram") {
-                if (!metaConfigured().instagram) throw new Error("Instagram not configured");
-                if (!post.media_url) throw new Error("Instagram requires media_url");
-                const r = await publishToInstagram(post.content, post.media_url);
-                results.instagram = { id: r.id };
+                if (!metaConfigured().instagram) {
+                    throw new Error("Instagram is not configured");
+                }
+
+                if (!post.media_url) {
+                    throw new Error("Instagram requires a media_url");
+                }
+
+                const result = await publishToInstagram(
+                    post.content,
+                    post.media_url
+                );
+
+                results.instagram = { id: result.id };
                 success++;
             } else {
-                results[platform] = { error: `Unknown platform: ${platform}` };
+                results[platform] = {
+                    error: `Unknown platform: ${platform}`,
+                };
                 failure++;
             }
-        } catch (e: any) {
-            results[platform] = { error: e?.message ?? String(e) };
+        } catch (error: unknown) {
+            const message =
+                error instanceof Error ? error.message : String(error);
+
+            results[platform] = { error: message };
             failure++;
         }
     }
 
-    const status: PublishOutcome["status"] =
-        success > 0 && failure === 0 ? "published"
-            : success === 0 ? "failed"
-                : "needs_review"; // partial success
+    if (platforms.length === 0) {
+        results.scheduler = { error: "No publishing platforms were selected" };
+        failure++;
+    }
 
-    const update: Record<string, any> = {
+    const status: PublishStatus =
+        success > 0 && failure === 0
+            ? "published"
+            : success > 0
+                ? "partially_published"
+                : "failed";
+
+    const update: Record<string, unknown> = {
         status,
         external_ids: results,
-        publish_error:
-            status === "published"
-                ? null
-                : JSON.stringify(
-                    Object.fromEntries(
-                        Object.entries(results)
-                            .filter(([, v]) => v.error)
-                            .map(([k, v]) => [k, v.error])
-                    )
-                ),
+        publish_error: getPublishError(results),
     };
-    if (status !== "failed") update.published_at = new Date().toISOString();
 
-    await supabaseAdmin.from("posts").update(update).eq("id", post.id);
+    // Keep the date if at least one platform has successfully published.
+    if (success > 0) {
+        update.published_at = post.published_at ?? new Date().toISOString();
+    }
+
+    const { error: saveError } = await supabaseAdmin
+        .from("posts")
+        .update(update)
+        .eq("id", post.id);
+
+    if (saveError) {
+        // Do not blindly retry: Meta may already have accepted a post.
+        // Leave a clear log so the publishing result can be checked manually.
+        console.error(
+            `[scheduler] CRITICAL: publishing result for ${post.id} could not be saved. Check Meta before retrying.`,
+            saveError.message,
+            results
+        );
+    }
 
     console.log(`[scheduler] ${post.id} -> ${status}`, results);
-    return { id: post.id, status, results };
+
+    return {
+        id: post.id,
+        status,
+        results,
+    };
 }
 
 /**
- * On startup, reset any rows stuck in 'publishing' (process died mid-publish).
- * We mark them 'failed' rather than retrying so we never double-post.
+ * Recover posts left in "publishing" after a server restart.
+ *
+ * We mark them failed for manual checking rather than automatically
+ * retrying, because Meta may already have accepted the publication.
  */
-async function recoverStuckPublishing() {
-    const { data } = await supabaseAdmin
+async function recoverStuckPublishing(): Promise<void> {
+    const { data, error } = await supabaseAdmin
         .from("posts")
         .select("id")
         .eq("status", "publishing");
+
+    if (error) {
+        console.error(
+            "[scheduler] could not find stuck posts:",
+            error.message
+        );
+        return;
+    }
+
     if (!data?.length) return;
 
-    console.warn(`[scheduler] recovering ${data.length} stuck 'publishing' post(s)`);
-    await supabaseAdmin
+    console.warn(
+        `[scheduler] recovering ${data.length} stuck publishing post(s)`
+    );
+
+    const { error: updateError } = await supabaseAdmin
         .from("posts")
         .update({
             status: "failed",
             publish_error:
-                "Interrupted during publish (server restart). Verify on Meta and retry manually.",
+                "Publishing was interrupted by a server restart. Check Facebook and Instagram before retrying to avoid duplicate posts.",
         })
         .eq("status", "publishing");
+
+    if (updateError) {
+        console.error(
+            "[scheduler] could not recover stuck posts:",
+            updateError.message
+        );
+    }
 }
 
 let timer: NodeJS.Timeout | null = null;
+let schedulerStarting = false;
 
-export function startScheduler() {
-    if (timer) return;
-    recoverStuckPublishing().catch((e) =>
-        console.error("[scheduler] recover failed:", e)
-    );
-    // First tick immediately, then every interval
-    processDueScheduledPosts().catch((e) =>
-        console.error("[scheduler] tick failed:", e)
-    );
-    timer = setInterval(() => {
-        processDueScheduledPosts().catch((e) =>
-            console.error("[scheduler] tick failed:", e)
-        );
-    }, CHECK_INTERVAL_MS);
-    timer.unref?.();
-    console.log(`[scheduler] started (every ${CHECK_INTERVAL_MS / 1000}s)`);
+/**
+ * Recover interrupted posts first, then start the scheduled publishing loop.
+ */
+export function startScheduler(): void {
+    if (timer || schedulerStarting) return;
+
+    schedulerStarting = true;
+
+    void (async () => {
+        try {
+            await recoverStuckPublishing();
+
+            await processDueScheduledPosts();
+
+            timer = setInterval(() => {
+                processDueScheduledPosts().catch((error) => {
+                    console.error("[scheduler] tick failed:", error);
+                });
+            }, CHECK_INTERVAL_MS);
+
+            timer.unref?.();
+
+            console.log(
+                `[scheduler] started (every ${CHECK_INTERVAL_MS / 1000}s)`
+            );
+        } catch (error) {
+            console.error("[scheduler] startup failed:", error);
+        } finally {
+            schedulerStarting = false;
+        }
+    })();
 }
 
-export function stopScheduler() {
+export function stopScheduler(): void {
     if (timer) {
         clearInterval(timer);
         timer = null;

@@ -11,6 +11,7 @@ import { Agents } from "./pages/Agents";
 import { Analytics } from "./pages/Analytics";
 import { Integrations } from "./pages/Integrations";
 import { SettingsPage } from "./pages/Settings";
+import NeedsReview from "./pages/NeedsReview";
 
 export default function App() {
   return (
@@ -26,6 +27,7 @@ export default function App() {
         <Route path="agents" element={<Agents />} />
         <Route path="analytics" element={<Analytics />} />
         <Route path="integrations" element={<Integrations />} />
+        <Route path="approvals" element={<NeedsReview />} />
         <Route path="settings" element={<Protected roles={["admin"]}><SettingsPage /></Protected>} />
       </Route>
 

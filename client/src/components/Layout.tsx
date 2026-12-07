@@ -12,6 +12,11 @@ const NAV = [
     { to: "/analytics", label: "Analytics & Reports", icon: "📊" },
     { to: "/integrations", label: "Integrations", icon: "🔌" },
     { to: "/settings", label: "Settings", icon: "⚙️" },
+    {
+        to: "/approvals",
+        label: "Post Needs Review",
+        icon: "📋",
+    },
 ];
 
 export function Layout() {
