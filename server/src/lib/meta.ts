@@ -389,12 +389,22 @@ export async function fetchInstagramAccountInsights(): Promise<unknown> {
 
     const until = Math.floor(Date.now() / 1000);
 
-    const data = await graphGet(
-        `/${credentials.instagramBusinessId}/insights?metric=reach,profile_views&period=day&since=${since}&until=${until}`,
+    // Reach is a time-series metric and is requested with period=day.
+    const reachData = await graphGet(
+        `/${credentials.instagramBusinessId}/insights?metric=reach&period=day&since=${since}&until=${until}`,
         credentials
     );
 
-    return data.data ?? [];
+    // profile_views must be requested as a total_value metric.
+    const profileViewsData = await graphGet(
+        `/${credentials.instagramBusinessId}/insights?metric=profile_views&metric_type=total_value&period=day&since=${since}&until=${until}`,
+        credentials
+    );
+
+    return [
+        ...(reachData.data ?? []),
+        ...(profileViewsData.data ?? [])
+    ];
 }
 
 // ---------------------------------------------------------------------------
@@ -541,13 +551,36 @@ function sumMetric(
     );
 }
 
-function hasMetric(
+/**
+ * Reads either a standard time-series metric (values[]) or a metric
+ * returned with metric_type=total_value (total_value.value).
+ * Returns null when Meta did not return the requested metric.
+ */
+function getMetricValue(
     insights: any[],
     name: string
-): boolean {
-    return insights.some(
+): number | null {
+    const metric = insights.find(
         (item) => item.name === name
     );
+
+    if (!metric) {
+        return null;
+    }
+
+    if (metric.total_value?.value !== undefined && metric.total_value?.value !== null) {
+        return Number(metric.total_value.value) || 0;
+    }
+
+    if (Array.isArray(metric.values)) {
+        return metric.values.reduce(
+            (total: number, item: any) =>
+                total + (Number(item.value) || 0),
+            0
+        );
+    }
+
+    return null;
 }
 
 // ---------------------------------------------------------------------------
@@ -630,13 +663,21 @@ export async function fetchInstagramAccountData(): Promise<InstagramAccountData>
 
     const until = Math.floor(Date.now() / 1000);
 
-    // Request only the metrics currently used by this integration.
-    const insightsData = await graphGet(
-        `/${credentials.instagramBusinessId}/insights?metric=reach,profile_views&period=day&since=${since}&until=${until}`,
+    // Reach is requested as a daily time-series metric.
+    const reachData = await graphGet(
+        `/${credentials.instagramBusinessId}/insights?metric=reach&period=day&since=${since}&until=${until}`,
         credentials
     );
 
-    const insights = insightsData.data ?? [];
+    // Meta requires profile_views to use metric_type=total_value.
+    // Keep it in a separate request because it has a different response shape.
+    const profileViewsData = await graphGet(
+        `/${credentials.instagramBusinessId}/insights?metric=profile_views&metric_type=total_value&period=day&since=${since}&until=${until}`,
+        credentials
+    );
+
+    const reachInsights = reachData.data ?? [];
+    const profileViewsInsights = profileViewsData.data ?? [];
 
     const mediaData = await tryGraphGet(
         `/${credentials.instagramBusinessId}/media?fields=id,caption,timestamp,like_count,comments_count&limit=10`,
@@ -647,16 +688,18 @@ export async function fetchInstagramAccountData(): Promise<InstagramAccountData>
         username: account.username || "",
         followers: Number(account.followers_count ?? 0),
 
-        reach: hasMetric(insights, "reach")
-            ? sumMetric(insights, "reach")
-            : null,
+        reach: getMetricValue(
+            reachInsights,
+            "reach"
+        ),
 
         // Impressions are not requested, so do not report a false zero.
         impressions: null,
 
-        profileViews: hasMetric(insights, "profile_views")
-            ? sumMetric(insights, "profile_views")
-            : null,
+        profileViews: getMetricValue(
+            profileViewsInsights,
+            "profile_views"
+        ),
 
         posts: mediaData.map((media: any) => ({
             id: media.id,

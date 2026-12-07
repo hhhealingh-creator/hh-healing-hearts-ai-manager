@@ -1,21 +1,33 @@
+// server/src/routes/integrations.ts
 
 import { Router, Request, Response } from "express";
-import { requireAuth, requireRole } from "../middleware/auth.js";
+
+import {
+    requireAuth,
+    requireRole,
+} from "../middleware/auth.js";
 
 import {
     fetchFacebookPageInsights,
     fetchInstagramAccountInsights,
     fetchFacebookFollowers,
     fetchInstagramFollowers,
+    fetchMetaOverview,
 } from "../lib/meta.js";
 
-import { getMetaStatus } from "../lib/metaCredentials.js";
-import { aiEnabled, aiModel } from "../lib/ai.js";
+import {
+    getMetaStatus,
+} from "../lib/metaCredentials.js";
+
+import {
+    aiEnabled,
+    aiModel,
+} from "../lib/ai.js";
 
 export const integrationsRouter = Router();
 
 // ---------------------------------------------------------------------------
-// ERROR INFORMATION
+// ERROR TYPES
 // ---------------------------------------------------------------------------
 
 interface MetaErrorInfo {
@@ -26,26 +38,50 @@ interface MetaErrorInfo {
     type?: string;
     fbtraceId?: string;
     endpoint?: string;
+    reconnectRequired: boolean;
 }
 
+// ---------------------------------------------------------------------------
+// ERROR HELPERS
+// ---------------------------------------------------------------------------
+
 function getErrorInfo(error: any): MetaErrorInfo {
+    const message =
+        error?.message ||
+        error?.response?.data?.error?.message ||
+        "An unexpected error occurred.";
+
+    const code = Number(
+        error?.code ??
+        error?.response?.data?.error?.code
+    );
+
+    const subcode = Number(
+        error?.subcode ??
+        error?.response?.data?.error?.error_subcode
+    );
+
+    const reconnectRequired =
+        code === 190 ||
+        subcode === 463 ||
+        /session has expired|access token.*expired|invalid access token|error validating access token/i.test(
+            String(message)
+        );
+
     return {
-        message:
-            error?.message ||
-            error?.response?.data?.error?.message ||
-            "An unexpected error occurred.",
+        message,
 
         status:
             error?.status ??
             error?.response?.status,
 
-        code:
-            error?.code ??
-            error?.response?.data?.error?.code,
+        code: Number.isFinite(code) && code !== 0
+            ? code
+            : undefined,
 
-        subcode:
-            error?.subcode ??
-            error?.response?.data?.error?.error_subcode,
+        subcode: Number.isFinite(subcode) && subcode !== 0
+            ? subcode
+            : undefined,
 
         type:
             error?.type ??
@@ -58,12 +94,10 @@ function getErrorInfo(error: any): MetaErrorInfo {
         endpoint:
             error?.endpoint ??
             error?.config?.url,
+
+        reconnectRequired,
     };
 }
-
-// ---------------------------------------------------------------------------
-// ERROR LOGGING
-// ---------------------------------------------------------------------------
 
 function logMetaError(
     platform: string,
@@ -82,7 +116,7 @@ function logMetaError(
     console.error("Meta Error Type:", details.type);
     console.error("Facebook Trace ID:", details.fbtraceId);
     console.error("Endpoint:", details.endpoint);
-    console.error("Full error:", error);
+    console.error("Reconnect Required:", details.reconnectRequired);
 
     console.error(
         "====================================================\n"
@@ -92,7 +126,7 @@ function logMetaError(
 }
 
 // ---------------------------------------------------------------------------
-// PLATFORM FETCH HELPER
+// PLATFORM RESULT
 // ---------------------------------------------------------------------------
 
 interface PlatformResult<T> {
@@ -110,8 +144,8 @@ async function fetchPlatformData<T>(
         return {
             success: false,
             error: {
-                message:
-                    `${platform} is not configured. Check the backend environment variables.`,
+                message: `${platform} is not configured. Check the backend environment variables.`,
+                reconnectRequired: false,
             },
         };
     }
@@ -147,7 +181,9 @@ integrationsRouter.get(
 
             return res.json({
                 success: true,
+
                 meta,
+
                 ai: {
                     configured: aiEnabled(),
                     model: aiModel(),
@@ -159,16 +195,73 @@ integrationsRouter.get(
                 error
             );
 
+            const details = getErrorInfo(error);
+
             return res.status(500).json({
                 success: false,
-                error: getErrorInfo(error).message,
+                error: details.message,
             });
         }
     }
 );
 
 // ---------------------------------------------------------------------------
-// LIVE META INSIGHTS
+// META OVERVIEW
+// GET /api/integrations/meta/overview
+//
+// This is the missing endpoint that was returning 404.
+// ---------------------------------------------------------------------------
+
+integrationsRouter.get(
+    "/meta/overview",
+    requireAuth,
+    requireRole("admin", "editor"),
+    async (_req: Request, res: Response) => {
+        console.log(
+            "\n[META OVERVIEW] Request received"
+        );
+
+        try {
+            const meta = await getMetaStatus();
+
+            if (
+                !meta.facebook.configured &&
+                !meta.instagram.configured
+            ) {
+                return res.status(409).json({
+                    success: false,
+                    error: "Neither Facebook nor Instagram is configured.",
+                    reconnectRequired: true,
+                });
+            }
+
+            const overview = await fetchMetaOverview();
+
+            return res.json({
+                success: true,
+                message: "Meta overview retrieved successfully.",
+                data: overview,
+                fetchedAt: new Date().toISOString(),
+                reconnectRequired: false,
+            });
+        } catch (error: any) {
+            const details = logMetaError(
+                "overview",
+                error
+            );
+
+            return res.status(502).json({
+                success: false,
+                error: details.message,
+                details,
+                reconnectRequired: details.reconnectRequired,
+            });
+        }
+    }
+);
+
+// ---------------------------------------------------------------------------
+// META INSIGHTS
 // GET /api/integrations/meta/insights
 // ---------------------------------------------------------------------------
 
@@ -198,36 +291,33 @@ integrationsRouter.get(
             ) {
                 return res.status(409).json({
                     success: false,
-                    error:
-                        "Neither Facebook nor Instagram is configured. Check your backend environment variables.",
+                    error: "Neither Facebook nor Instagram is configured.",
+                    reconnectRequired: true,
                 });
             }
 
-            const [facebook, instagram] =
-                await Promise.all([
-                    fetchPlatformData(
-                        "facebook",
-                        meta.facebook.configured,
-                        fetchFacebookPageInsights
-                    ),
+            const [facebook, instagram] = await Promise.all([
+                fetchPlatformData(
+                    "facebook",
+                    meta.facebook.configured,
+                    fetchFacebookPageInsights
+                ),
 
-                    fetchPlatformData(
-                        "instagram",
-                        meta.instagram.configured,
-                        fetchInstagramAccountInsights
-                    ),
-                ]);
+                fetchPlatformData(
+                    "instagram",
+                    meta.instagram.configured,
+                    fetchInstagramAccountInsights
+                ),
+            ]);
 
             const successful =
                 facebook.success || instagram.success;
 
-            console.log(
-                "[META INSIGHTS] Result:",
-                {
-                    facebookSuccess: facebook.success,
-                    instagramSuccess: instagram.success,
-                }
-            );
+            const reconnectRequired =
+                Boolean(
+                    facebook.error?.reconnectRequired ||
+                    instagram.error?.reconnectRequired
+                );
 
             const response = {
                 success: successful,
@@ -241,6 +331,8 @@ integrationsRouter.get(
                 facebook,
                 instagram,
 
+                reconnectRequired,
+
                 diagnostics: {
                     facebook: facebook.error ?? null,
                     instagram: instagram.error ?? null,
@@ -250,8 +342,7 @@ integrationsRouter.get(
             if (!successful) {
                 return res.status(502).json({
                     ...response,
-                    error:
-                        "Unable to retrieve insights from Meta.",
+                    error: "Unable to retrieve insights from Meta.",
                 });
             }
 
@@ -266,6 +357,7 @@ integrationsRouter.get(
                 success: false,
                 error: details.message,
                 details,
+                reconnectRequired: details.reconnectRequired,
             });
         }
     }
@@ -279,6 +371,7 @@ integrationsRouter.get(
 integrationsRouter.get(
     "/meta/followers",
     requireAuth,
+    requireRole("admin", "editor"),
     async (_req: Request, res: Response) => {
         console.log(
             "\n[META FOLLOWERS] Request received"
@@ -301,28 +394,33 @@ integrationsRouter.get(
             ) {
                 return res.status(409).json({
                     success: false,
-                    error:
-                        "Neither Facebook nor Instagram is configured.",
+                    error: "Neither Facebook nor Instagram is configured.",
+                    reconnectRequired: true,
                 });
             }
 
-            const [facebook, instagram] =
-                await Promise.all([
-                    fetchPlatformData(
-                        "facebook",
-                        meta.facebook.configured,
-                        fetchFacebookFollowers
-                    ),
+            const [facebook, instagram] = await Promise.all([
+                fetchPlatformData(
+                    "facebook",
+                    meta.facebook.configured,
+                    fetchFacebookFollowers
+                ),
 
-                    fetchPlatformData(
-                        "instagram",
-                        meta.instagram.configured,
-                        fetchInstagramFollowers
-                    ),
-                ]);
+                fetchPlatformData(
+                    "instagram",
+                    meta.instagram.configured,
+                    fetchInstagramFollowers
+                ),
+            ]);
 
             const successful =
                 facebook.success || instagram.success;
+
+            const reconnectRequired =
+                Boolean(
+                    facebook.error?.reconnectRequired ||
+                    instagram.error?.reconnectRequired
+                );
 
             const response = {
                 success: successful,
@@ -331,6 +429,8 @@ integrationsRouter.get(
 
                 facebook,
                 instagram,
+
+                reconnectRequired,
 
                 diagnostics: {
                     facebook: facebook.error ?? null,
@@ -341,8 +441,7 @@ integrationsRouter.get(
             if (!successful) {
                 return res.status(502).json({
                     ...response,
-                    error:
-                        "Unable to retrieve follower information.",
+                    error: "Unable to retrieve follower information.",
                 });
             }
 
@@ -357,6 +456,7 @@ integrationsRouter.get(
                 success: false,
                 error: details.message,
                 details,
+                reconnectRequired: details.reconnectRequired,
             });
         }
     }
