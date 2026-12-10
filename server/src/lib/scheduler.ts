@@ -1,4 +1,3 @@
-
 import { supabaseAdmin } from "./supabase.js";
 import {
     publishToFacebook,
@@ -161,7 +160,8 @@ async function publishOne(post: any): Promise<PublishOutcome> {
                     throw new Error("Facebook is not configured");
                 }
 
-                const result = await publishToFacebook(post.content);
+                // FIX APPLIED: Passed post.media_url to Facebook
+                const result = await publishToFacebook(post.content, post.media_url);
 
                 results.facebook = { id: result.id };
                 success++;
