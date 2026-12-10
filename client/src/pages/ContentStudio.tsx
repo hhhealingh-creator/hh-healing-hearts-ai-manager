@@ -130,7 +130,7 @@ function StatusPill({ status }: { status: string }) {
                 style={{ fontSize: ".45rem" }}
                 aria-hidden="true"
             />
-            {status}
+            {status.replace("_", " ")}
         </span>
     );
 }
@@ -283,19 +283,27 @@ export function ContentStudio() {
             return;
         }
 
+        // 🔥 CHANGE 1: If a schedule is set, set status directly to "scheduled"
+        const postStatus = schedule ? "scheduled" : "draft";
+
         try {
             await api.post("/posts", {
                 content,
                 platforms,
                 media_url: mediaUrl,
-                status: schedule ? "needs_review" : "draft",
+                status: postStatus,
                 scheduled_for: schedule
                     ? new Date(schedule).toISOString()
                     : null,
             });
+
+            // 🔥 CHANGE 2: Update toast notification
             toast.push(
-                schedule ? "Post submitted for review" : "Draft saved"
+                postStatus === "scheduled"
+                    ? "Post scheduled successfully!"
+                    : "Draft saved"
             );
+
             setContent("");
             setSchedule("");
             setTheme("");
@@ -303,7 +311,7 @@ export function ContentStudio() {
             setMediaUrl(null);
             load();
         } catch (e: any) {
-            toast.push(e.error, "error");
+            toast.push(e.error || "Failed to save post", "error");
         }
     }
 
@@ -396,13 +404,14 @@ export function ContentStudio() {
         platforms.includes("instagram") && content.length > 2200;
     const instagramNeedsMedia =
         platforms.includes("instagram") && !mediaUrl;
+    const isBusy = uploading || generating !== null;
+
     const canSave =
         content.trim().length > 0 &&
         platforms.length > 0 &&
         !instagramTooLong &&
-        !instagramNeedsMedia;
-
-    const isGenerating = generating !== null;
+        !instagramNeedsMedia &&
+        !isBusy;
 
     return (
         <>
@@ -473,8 +482,8 @@ export function ContentStudio() {
                                 >
                                     <i
                                         className={`bi ${drafting
-                                                ? "bi-hourglass-split"
-                                                : "bi-magic"
+                                            ? "bi-hourglass-split"
+                                            : "bi-magic"
                                             }`}
                                     />
                                     {drafting ? "Drafting…" : "Draft"}
@@ -646,7 +655,7 @@ export function ContentStudio() {
                                                     onClick={() =>
                                                         generateImage("photo")
                                                     }
-                                                    disabled={isGenerating}
+                                                    disabled={isBusy}
                                                     style={{
                                                         display:
                                                             "inline-flex",
@@ -657,9 +666,9 @@ export function ContentStudio() {
                                                 >
                                                     <i
                                                         className={`bi ${generating ===
-                                                                "photo"
-                                                                ? "bi-hourglass-split"
-                                                                : "bi-camera"
+                                                            "photo"
+                                                            ? "bi-hourglass-split"
+                                                            : "bi-camera"
                                                             }`}
                                                     />
                                                     {generating === "photo"
@@ -672,7 +681,7 @@ export function ContentStudio() {
                                                     onClick={() =>
                                                         generateImage("flyer")
                                                     }
-                                                    disabled={isGenerating}
+                                                    disabled={isBusy}
                                                     style={{
                                                         display:
                                                             "inline-flex",
@@ -683,9 +692,9 @@ export function ContentStudio() {
                                                 >
                                                     <i
                                                         className={`bi ${generating ===
-                                                                "flyer"
-                                                                ? "bi-hourglass-split"
-                                                                : "bi-palette"
+                                                            "flyer"
+                                                            ? "bi-hourglass-split"
+                                                            : "bi-palette"
                                                             }`}
                                                     />
                                                     {generating === "flyer"
@@ -759,7 +768,7 @@ export function ContentStudio() {
                                 style={{ marginTop: ".25rem" }}
                             >
                                 Leave blank to save as draft. Setting a time
-                                submits the post for admin review.
+                                schedules the post for automatic publishing.
                             </div>
                         </div>
 
@@ -772,10 +781,10 @@ export function ContentStudio() {
                                 gap: ".35rem",
                             }}
                         >
-                            <i className="bi bi-check2-circle" />
-                            {schedule
-                                ? "Submit for review"
-                                : "Save draft"}
+                            <i className={`bi ${isBusy ? "bi-arrow-repeat ag-spin" : "bi-check2-circle"}`} />
+
+                            {/* 🔥 CHANGE 3: The button text */}
+                            {isBusy ? "Processing media…" : schedule ? "Schedule post" : "Save draft"}
                         </button>
                     </form>
                 </div>

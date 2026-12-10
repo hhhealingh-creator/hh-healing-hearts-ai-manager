@@ -1,4 +1,37 @@
-import { getMetaCredentials } from "./metaCredentials.js";
+// server/src/routes/media.ts
+import express, { Router } from "express";
+import { supabaseAdmin } from "../lib/supabase.js";
+import { requireAuth, requireRole } from "../middleware/auth.js";
+import { generateImageAndStore, imageGenEnabled } from "../lib/ai-image.js";
+
+export const mediaRouter = Router();
+
+const BUCKET = process.env.MEDIA_BUCKET || "media";
+const MAX_BYTES = 8 * 1024 * 1024;
+
+mediaRouter.get("/status", requireAuth, (_req, res) => {
+    res.json({ enabled: imageGenEnabled() });
+});
+
+mediaRouter.get("/diagnose", requireAuth, async (_req, res) => {
+    // ... (keep your existing diagnose logic) ...
+    const result: any = {
+        bucket: { name: BUCKET, exists: false, public: false },
+        ai: { enabled: imageGenEnabled(), model: process.env.OPENAI_IMAGE_MODEL || "gpt-image-2.5-flare" },
+    };
+    try {
+        const { data: buckets, error } = await supabaseAdmin.storage.listBuckets();
+        if (error) throw error;
+        const bucket = buckets?.find((b) => b.name === BUCKET);
+        if (bucket) {
+            result.bucket.exists = true;
+            result.bucket.public = bucket.public;
+        }
+    } catch (err: any) {
+        result.bucket.error = err.message;
+    }
+    return res.json(result);
+}); import { getMetaCredentials } from "./metaCredentials.js";
 
 // ---------------------------------------------------------------------------
 // GRAPH API CONFIGURATION
@@ -435,9 +468,6 @@ export async function fetchInstagramFollowers(): Promise<number> {
 
 // ---------------------------------------------------------------------------
 // FACEBOOK PUBLISHING
-//
-// If an image URL is supplied we publish a photo post so the image shows
-// in the feed. Otherwise we fall back to a plain text post.
 // ---------------------------------------------------------------------------
 
 export async function publishToFacebook(
@@ -1019,3 +1049,81 @@ export async function replyToInstagramComment(
 
     return { id: data.id as string };
 }
+
+mediaRouter.post(
+    "/upload",
+    requireAuth,
+    requireRole("admin", "editor"),
+    express.raw({ type: "image/*", limit: MAX_BYTES }),
+    async (req, res) => {
+        // ... (keep your existing upload logic) ...
+        const buffer = req.body as Buffer;
+        if (!buffer || !Buffer.isBuffer(buffer) || buffer.length === 0) {
+            return res.status(400).json({ error: "No image data received." });
+        }
+        const mimeType = (req.headers["content-type"] || "image/png").toString().split(";")[0].trim() || "image/png";
+        const ext = (mimeType.split("/")[1] || "png").replace("jpeg", "jpg");
+        const key = `uploads/${Date.now()}-${Math.random().toString(36).slice(2, 10)}.${ext}`;
+
+        const { error } = await supabaseAdmin.storage.from(BUCKET).upload(key, buffer, {
+            contentType: mimeType, upsert: false, cacheControl: "31536000",
+        });
+        if (error) return res.status(500).json({ error: error.message });
+        const { data } = supabaseAdmin.storage.from(BUCKET).getPublicUrl(key);
+        return res.json({ url: data.publicUrl });
+    }
+);
+
+mediaRouter.post(
+    "/generate",
+    requireAuth,
+    requireRole("admin", "editor"),
+    async (req, res) => {
+        const {
+            prompt,
+            kind = "photo",
+            size,
+        }: {
+            prompt?: string;
+            kind?: "photo" | "flyer";
+            size?: "1024x1024" | "1024x1536" | "1536x1024";
+        } = req.body ?? {};
+
+        if (!imageGenEnabled()) {
+            return res.status(503).json({ error: "AI image generation is not configured." });
+        }
+
+        if (!prompt || typeof prompt !== "string" || !prompt.trim()) {
+            return res.status(400).json({ error: "An image prompt is required." });
+        }
+
+        let finalPrompt = prompt.trim();
+        let style: string;
+
+        if (kind === "flyer") {
+            finalPrompt =
+                `Design a promotional social media flyer background for a nonprofit ` +
+                `called Healing Hearts. Theme: ${prompt.trim()}. ` +
+                `Layout: bold visual, modern and clean. ` +
+                `IMPORTANT: Leave a large empty space at the top center for a logo to be placed later. ` +
+                `Do NOT generate any text, words, or logos in the image.`;
+            style = "professional marketing flyer background, vibrant colors, no text, no logos, blank space at top";
+        } else {
+            style = "professional photograph, natural lighting, high detail, no text";
+        }
+
+        try {
+            const url = await generateImageAndStore({
+                prompt: finalPrompt,
+                style,
+                size: size || "1024x1024",
+                quality: "medium",
+                addLogo: kind === "flyer", // <--- This tells the backend to paste the logo!
+            });
+            return res.json({ url });
+        } catch (err: any) {
+            console.error("[MEDIA GENERATE ERROR]", err);
+            return res.status(500).json({ error: err?.message || "Image generation failed." });
+        }
+    }
+);
