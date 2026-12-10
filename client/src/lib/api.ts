@@ -1,4 +1,3 @@
-
 export type ApiError = {
     error: string;
     details?: unknown;
@@ -32,7 +31,23 @@ async function request<T>(
 
     const headers = new Headers(init.headers || {});
 
-    if (!headers.has("content-type") && init.body) {
+    const isFormData =
+        typeof FormData !== "undefined" &&
+        init.body instanceof FormData;
+
+    const isBinary =
+        typeof Blob !== "undefined" &&
+        init.body instanceof Blob;
+
+    // Only auto-set content-type for JSON bodies. For FormData and
+    // raw Blob/File bodies, the caller has already set the correct
+    // content-type (or the browser will set it for FormData).
+    if (
+        !headers.has("content-type") &&
+        init.body &&
+        !isFormData &&
+        !isBinary
+    ) {
         headers.set("content-type", "application/json");
     }
 
@@ -59,7 +74,6 @@ async function request<T>(
         } satisfies ApiError;
     }
 
-    // Read response safely
     const responseText = await res.text();
 
     let data: any = null;
@@ -68,23 +82,17 @@ async function request<T>(
         try {
             data = JSON.parse(responseText);
         } catch {
-            data = {
-                error: responseText,
-            };
+            data = { error: responseText };
         }
     }
 
-    // Handle HTTP errors
     if (!res.ok) {
         const error: ApiError = {
             error:
                 data?.error ||
                 data?.message ||
                 `Request failed (${res.status})`,
-            details:
-                data?.details ??
-                data?.meta ??
-                data,
+            details: data?.details ?? data?.meta ?? data,
             status: res.status,
         };
 
@@ -106,8 +114,7 @@ async function request<T>(
 // ---------------------------------------------------------------------------
 
 export const api = {
-    get: <T>(p: string) =>
-        request<T>(p),
+    get: <T>(p: string) => request<T>(p),
 
     post: <T>(p: string, body: unknown) =>
         request<T>(p, {
@@ -119,6 +126,20 @@ export const api = {
         request<T>(p, {
             method: "PATCH",
             body: JSON.stringify(body),
+        }),
+
+    /**
+     * Send a raw File/Blob as the body. Content-Type is taken
+     * from the file itself.
+     */
+    upload: <T>(p: string, file: File | Blob) =>
+        request<T>(p, {
+            method: "POST",
+            body: file,
+            headers: {
+                "content-type":
+                    (file as File).type || "application/octet-stream",
+            },
         }),
 
     del: <T>(p: string) =>

@@ -1,4 +1,3 @@
-
 import { getMetaCredentials } from "./metaCredentials.js";
 
 // ---------------------------------------------------------------------------
@@ -356,7 +355,6 @@ export function metaConfigured() {
 
 // ---------------------------------------------------------------------------
 // RAW FACEBOOK INSIGHTS
-// Uses page_media_view, which has been verified with your Page token.
 // ---------------------------------------------------------------------------
 
 export async function fetchFacebookPageInsights(): Promise<unknown> {
@@ -389,13 +387,11 @@ export async function fetchInstagramAccountInsights(): Promise<unknown> {
 
     const until = Math.floor(Date.now() / 1000);
 
-    // Reach is a time-series metric and is requested with period=day.
     const reachData = await graphGet(
         `/${credentials.instagramBusinessId}/insights?metric=reach&period=day&since=${since}&until=${until}`,
         credentials
     );
 
-    // profile_views must be requested as a total_value metric.
     const profileViewsData = await graphGet(
         `/${credentials.instagramBusinessId}/insights?metric=profile_views&metric_type=total_value&period=day&since=${since}&until=${until}`,
         credentials
@@ -403,7 +399,7 @@ export async function fetchInstagramAccountInsights(): Promise<unknown> {
 
     return [
         ...(reachData.data ?? []),
-        ...(profileViewsData.data ?? [])
+        ...(profileViewsData.data ?? []),
     ];
 }
 
@@ -439,12 +435,32 @@ export async function fetchInstagramFollowers(): Promise<number> {
 
 // ---------------------------------------------------------------------------
 // FACEBOOK PUBLISHING
+//
+// If an image URL is supplied we publish a photo post so the image shows
+// in the feed. Otherwise we fall back to a plain text post.
 // ---------------------------------------------------------------------------
 
 export async function publishToFacebook(
-    message: string
+    message: string,
+    imageUrl?: string | null
 ): Promise<{ id: string }> {
     const credentials = await requireEnv("page");
+
+    if (imageUrl) {
+        const data = await graphPost(
+            `/${credentials.pageId}/photos`,
+            { url: imageUrl, caption: message },
+            credentials
+        );
+
+        if (!data.id) {
+            throw new Error(
+                "Facebook did not return a photo post ID."
+            );
+        }
+
+        return { id: data.id };
+    }
 
     const data = await graphPost(
         `/${credentials.pageId}/feed`,
@@ -511,7 +527,6 @@ export async function publishToInstagram(
 
 // ---------------------------------------------------------------------------
 // OPTIONAL GRAPH GET
-// Use only for data that should not make the whole request fail.
 // ---------------------------------------------------------------------------
 
 async function tryGraphGet(
@@ -551,11 +566,6 @@ function sumMetric(
     );
 }
 
-/**
- * Reads either a standard time-series metric (values[]) or a metric
- * returned with metric_type=total_value (total_value.value).
- * Returns null when Meta did not return the requested metric.
- */
 function getMetricValue(
     insights: any[],
     name: string
@@ -568,7 +578,10 @@ function getMetricValue(
         return null;
     }
 
-    if (metric.total_value?.value !== undefined && metric.total_value?.value !== null) {
+    if (
+        metric.total_value?.value !== undefined &&
+        metric.total_value?.value !== null
+    ) {
         return Number(metric.total_value.value) || 0;
     }
 
@@ -601,8 +614,6 @@ export async function fetchFacebookPageData(): Promise<FacebookPageData> {
 
     const until = Math.floor(Date.now() / 1000);
 
-    // This is the verified Facebook metric.
-    // Do not replace it with page_impressions or page_post_engagements.
     const insightsData = await graphGet(
         `/${credentials.pageId}/insights?metric=page_media_view&period=day&since=${since}&until=${until}`,
         credentials
@@ -610,8 +621,6 @@ export async function fetchFacebookPageData(): Promise<FacebookPageData> {
 
     const insights = insightsData.data ?? [];
 
-    // Posts are optional. A posts permission error should not invalidate
-    // the verified Page insights request.
     const postsData = await tryGraphGet(
         `/${credentials.pageId}/posts?fields=id,message,created_time,shares,likes.summary(true),comments.summary(true)&limit=10`,
         credentials
@@ -621,9 +630,6 @@ export async function fetchFacebookPageData(): Promise<FacebookPageData> {
         name: page.name || "",
         followers: Number(page.followers_count ?? 0),
         views: sumMetric(insights, "page_media_view"),
-
-        // These metrics are not being requested here. Null means
-        // unavailable, not zero.
         reach: null,
         impressions: null,
         engagement: null,
@@ -663,14 +669,11 @@ export async function fetchInstagramAccountData(): Promise<InstagramAccountData>
 
     const until = Math.floor(Date.now() / 1000);
 
-    // Reach is requested as a daily time-series metric.
     const reachData = await graphGet(
         `/${credentials.instagramBusinessId}/insights?metric=reach&period=day&since=${since}&until=${until}`,
         credentials
     );
 
-    // Meta requires profile_views to use metric_type=total_value.
-    // Keep it in a separate request because it has a different response shape.
     const profileViewsData = await graphGet(
         `/${credentials.instagramBusinessId}/insights?metric=profile_views&metric_type=total_value&period=day&since=${since}&until=${until}`,
         credentials
@@ -687,15 +690,8 @@ export async function fetchInstagramAccountData(): Promise<InstagramAccountData>
     return {
         username: account.username || "",
         followers: Number(account.followers_count ?? 0),
-
-        reach: getMetricValue(
-            reachInsights,
-            "reach"
-        ),
-
-        // Impressions are not requested, so do not report a false zero.
+        reach: getMetricValue(reachInsights, "reach"),
         impressions: null,
-
         profileViews: getMetricValue(
             profileViewsInsights,
             "profile_views"
@@ -748,31 +744,24 @@ export async function fetchMetaOverview(): Promise<MetaOverview> {
     }
 
     const followers =
-        (fbData?.followers ?? 0) +
-        (igData?.followers ?? 0);
+        (fbData?.followers ?? 0) + (igData?.followers ?? 0);
 
     const views = fbData?.views ?? 0;
 
     const reach =
-        (fbData?.reach ?? 0) +
-        (igData?.reach ?? 0);
+        (fbData?.reach ?? 0) + (igData?.reach ?? 0);
 
     const impressions =
-        (fbData?.impressions ?? 0) +
-        (igData?.impressions ?? 0);
+        (fbData?.impressions ?? 0) + (igData?.impressions ?? 0);
 
-    const instagramEngagement =
-        (igData?.posts || []).reduce(
-            (acc, post) =>
-                acc +
-                post.metrics.likes +
-                post.metrics.comments,
-            0
-        );
+    const instagramEngagement = (igData?.posts || []).reduce(
+        (acc, post) =>
+            acc + post.metrics.likes + post.metrics.comments,
+        0
+    );
 
     const engagement =
-        (fbData?.engagement ?? 0) +
-        instagramEngagement;
+        (fbData?.engagement ?? 0) + instagramEngagement;
 
     const engagementRate =
         impressions > 0
@@ -889,10 +878,6 @@ export async function fetchFacebookComments(
     }));
 }
 
-// ---------------------------------------------------------------------------
-// FACEBOOK COMMENT BY ID
-// ---------------------------------------------------------------------------
-
 export async function fetchFacebookCommentById(
     commentId: string
 ): Promise<MetaComment | null> {
@@ -958,10 +943,6 @@ export async function fetchInstagramComments(
 
     return out;
 }
-
-// ---------------------------------------------------------------------------
-// INSTAGRAM COMMENT BY ID
-// ---------------------------------------------------------------------------
 
 export async function fetchInstagramCommentById(
     commentId: string

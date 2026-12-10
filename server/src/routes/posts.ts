@@ -1,4 +1,3 @@
-
 import { Router } from "express";
 import { z } from "zod";
 import { supabaseAdmin } from "../lib/supabase.js";
@@ -16,8 +15,6 @@ export const postsRouter = Router();
 |--------------------------------------------------------------------------
 */
 
-// Normal users can create or edit drafts and posts awaiting review.
-// Only the administrator approval endpoint can schedule a post.
 const clientStatusSchema = z.enum([
     "draft",
     "needs_review",
@@ -37,7 +34,21 @@ const postObjectSchema = z.object({
     scheduled_for: z.string().datetime().nullable().optional(),
 });
 
-const createSchema = postObjectSchema;
+// New posts that target Instagram must carry an image unless they are drafts.
+const createSchema = postObjectSchema.refine(
+    (d) => {
+        const status = d.status ?? "needs_review";
+        if (status === "draft") return true;
+        return (
+            !d.platforms.includes("instagram") || !!d.media_url
+        );
+    },
+    {
+        message:
+            "Instagram posts require an image before they can be reviewed.",
+        path: ["media_url"],
+    }
+);
 
 const patchSchema = postObjectSchema.partial();
 
@@ -113,14 +124,9 @@ postsRouter.post(
 
         const payload = {
             ...parsed.data,
-
-            // New posts default to the approval queue.
             status: parsed.data.status ?? "needs_review",
-
-            // A new post has not been published.
+            media_url: parsed.data.media_url ?? null,
             published_at: null,
-
-            // Do not allow a client to supply publishing results.
             external_ids: {},
             publish_error: null,
         };
@@ -178,8 +184,6 @@ postsRouter.patch(
             ...parsed.data,
         };
 
-        // Do not let normal editing change publishing results,
-        // publication dates, or platform IDs.
         delete (updates as Record<string, unknown>).published_at;
         delete (updates as Record<string, unknown>).external_ids;
         delete (updates as Record<string, unknown>).publish_error;
@@ -224,12 +228,6 @@ postsRouter.patch(
 |--------------------------------------------------------------------------
 | APPROVE POST
 |--------------------------------------------------------------------------
-|
-| POST /api/posts/:id/approve
-|
-| Admin only.
-| If scheduled_for is omitted, the post is scheduled immediately.
-| The scheduler publishes it on its next check.
 */
 
 postsRouter.post(
@@ -246,8 +244,29 @@ postsRouter.post(
             });
         }
 
+        // Extra safety: refuse to approve Instagram posts without media.
+        const { data: existing } = await supabaseAdmin
+            .from("posts")
+            .select("platforms, media_url")
+            .eq("id", req.params.id)
+            .eq("status", "needs_review")
+            .maybeSingle();
+
+        if (
+            existing &&
+            Array.isArray(existing.platforms) &&
+            existing.platforms.includes("instagram") &&
+            !existing.media_url
+        ) {
+            return res.status(400).json({
+                error:
+                    "Instagram posts require an image before they can be approved.",
+            });
+        }
+
         const scheduledFor =
-            parsed.data.scheduled_for ?? new Date().toISOString();
+            parsed.data.scheduled_for ??
+            new Date().toISOString();
 
         const { data, error } = await supabaseAdmin
             .from("posts")
@@ -297,11 +316,6 @@ postsRouter.post(
 |--------------------------------------------------------------------------
 | REJECT POST
 |--------------------------------------------------------------------------
-|
-| POST /api/posts/:id/reject
-|
-| Admin only.
-| Rejected posts are returned to draft so they can be edited.
 */
 
 postsRouter.post(
