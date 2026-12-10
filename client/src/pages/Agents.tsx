@@ -9,6 +9,43 @@ interface Agent {
     mode: "auto" | "human_review"; tasks_today: number; success_rate: number; last_run_at: string | null;
 }
 
+interface ScheduledPost {
+    id: string;
+    content: string;
+    scheduled_for: string;
+    status: string;
+    platforms: string[];
+    media_url: string | null;
+    external_ids?: { program_area?: string; source?: string };
+}
+
+interface CalendarCurrent {
+    theme: {
+        monthName: string;
+        programArea: string;
+        themes: string[];
+        hashtags: string[];
+        postDays: number[];
+        postHour: number;
+    };
+    upcomingSlots: Array<{
+        scheduledFor: string;
+        programArea: string;
+        theme: string;
+        hashtags: string[];
+    }>;
+    scheduledPosts: ScheduledPost[];
+    programAreas: string[];
+    allMonths: Array<{ monthName: string; programArea: string }>;
+}
+
+interface SchedulerStatus {
+    running: boolean;
+    lastRunAt: string | null;
+    lastError: string | null;
+    lastResult: { planned: number; published: number; errors: string[] } | null;
+}
+
 /* ---------- config ---------- */
 
 const AGENT_VISUALS: Record<string, { icon: string; color: string; soft: string }> = {
@@ -23,6 +60,15 @@ const MODE_STYLES: Record<string, { color: string; soft: string; icon: string; l
     human_review: { color: "#d97706", soft: "rgba(217,119,6,.14)", icon: "bi-person-check-fill", label: "Human review" },
 };
 
+const PROGRAM_AREA_ICONS: Record<string, string> = {
+    "Maternal Health Services": "bi-heart-pulse-fill",
+    "Child Nutrition and Education": "bi-book-fill",
+    "Community Advocacy and Campaigns": "bi-megaphone-fill",
+    "Women Empowerment": "bi-gender-female",
+};
+
+const DAY_LABELS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+
 function agentVisual(id: string) {
     return AGENT_VISUALS[id] ?? DEFAULT_VISUAL;
 }
@@ -33,6 +79,9 @@ function successColor(rate: number) {
     if (rate >= 80) return "#059669";
     if (rate >= 50) return "#d97706";
     return "#dc2626";
+}
+function programAreaIcon(area: string) {
+    return PROGRAM_AREA_ICONS[area] ?? "bi-stars";
 }
 function relativeTime(iso: string) {
     const diff = Date.now() - new Date(iso).getTime();
@@ -45,12 +94,21 @@ function relativeTime(iso: string) {
     if (day < 7) return `${day}d ago`;
     return new Date(iso).toLocaleDateString();
 }
+function formatScheduled(iso: string) {
+    return new Date(iso).toLocaleString(undefined, {
+        month: "short", day: "numeric", hour: "numeric", minute: "2-digit",
+    });
+}
 
 /* ---------- component ---------- */
 
 export function Agents() {
     const [agents, setAgents] = useState<Agent[] | null>(null);
     const [busy, setBusy] = useState<string | null>(null);
+    const [calendar, setCalendar] = useState<CalendarCurrent | null>(null);
+    const [scheduler, setScheduler] = useState<SchedulerStatus | null>(null);
+    const [planning, setPlanning] = useState(false);
+    const [schedulerBusy, setSchedulerBusy] = useState(false);
     const { user } = useAuth();
     const toast = useToast();
     const isAdmin = user?.role === "admin";
@@ -59,7 +117,27 @@ export function Agents() {
         try { setAgents(await api.get<Agent[]>("/agents")); }
         catch (e: any) { toast.push(e.error, "error"); }
     }
+
+    async function loadCalendar() {
+        try {
+            const [c, s] = await Promise.all([
+                api.get<CalendarCurrent>("/agents/calendar/current"),
+                api.get<SchedulerStatus>("/agents/scheduler/status"),
+            ]);
+            setCalendar(c);
+            setScheduler(s);
+        } catch {
+            /* non-critical — don't spam toasts */
+        }
+    }
+
     useEffect(() => { load(); }, []);
+
+    useEffect(() => {
+        loadCalendar();
+        const t = setInterval(loadCalendar, 30_000);
+        return () => clearInterval(t);
+    }, []);
 
     if (!agents) return <Spinner />;
 
@@ -78,8 +156,43 @@ export function Agents() {
             const res = await api.post<any>(`/agents/${id}/run`, {});
             toast.push(`Ran ${id} agent · ${res.processed} processed`);
             load();
+            loadCalendar();
         } catch (e: any) { toast.push(e.error, "error"); }
         finally { setBusy(null); }
+    }
+
+    async function generatePlan() {
+        if (!isAdmin) { toast.push("Admin only", "error"); return; }
+        setPlanning(true);
+        try {
+            const r = await api.post<{ planned: number; published: number; errors: string[] }>(
+                "/agents/calendar/plan",
+                { daysAhead: 7 }
+            );
+            toast.push(`Plan generated · ${r.planned} scheduled, ${r.published} published`);
+            await Promise.all([loadCalendar(), load()]);
+        } catch (e: any) {
+            toast.push(e.error, "error");
+        } finally {
+            setPlanning(false);
+        }
+    }
+
+    async function toggleScheduler() {
+        if (!isAdmin) { toast.push("Admin only", "error"); return; }
+        setSchedulerBusy(true);
+        try {
+            const path = scheduler?.running
+                ? "/agents/scheduler/stop"
+                : "/agents/scheduler/start";
+            await api.post(path, {});
+            toast.push(scheduler?.running ? "Scheduler stopped" : "Scheduler started");
+            await loadCalendar();
+        } catch (e: any) {
+            toast.push(e.error, "error");
+        } finally {
+            setSchedulerBusy(false);
+        }
     }
 
     const enabledCount = agents.filter((a) => a.enabled).length;
@@ -179,12 +292,268 @@ export function Agents() {
                 .ag-empty i { font-size: 2.1rem; opacity: .45; }
                 .ag-empty-title { font-weight: 600; color: var(--text); }
 
+                /* ---- content calendar ---- */
+                .ag-cal { padding: 1.25rem 1.5rem; margin-bottom: 1.1rem; }
+                .ag-cal-head {
+                    display: flex; align-items: flex-start; justify-content: space-between;
+                    gap: 1rem; flex-wrap: wrap;
+                }
+                .ag-cal-title { display: flex; align-items: center; gap: .85rem; min-width: 0; }
+                .ag-cal-icon {
+                    width: 44px; height: 44px; border-radius: 12px; flex: 0 0 auto;
+                    display: inline-flex; align-items: center; justify-content: center;
+                    background: rgba(37,99,235,.12); color: #2563eb; font-size: 1.2rem;
+                }
+                .ag-cal-title h3 { margin: 0; font-size: 1.05rem; line-height: 1.2; }
+                .ag-cal-sub {
+                    margin: .3rem 0 0; font-size: .8rem; color: var(--muted);
+                    display: flex; align-items: center; gap: .5rem; flex-wrap: wrap;
+                }
+                .ag-cal-sub .dot { width: 3px; height: 3px; border-radius: 50%; background: var(--muted); opacity: .6; }
+
+                .ag-pill {
+                    display: inline-flex; align-items: center; gap: .35rem;
+                    font-size: .72rem; font-weight: 600; padding: .2rem .6rem;
+                    border-radius: 999px; white-space: nowrap;
+                }
+                .ag-pill.on  { color: #059669; background: rgba(5,150,105,.12); border: 1px solid rgba(5,150,105,.3); }
+                .ag-pill.off { color: #dc2626; background: rgba(220,38,38,.1);  border: 1px solid rgba(220,38,38,.3); }
+                .ag-pill.program { color: #7c3aed; background: rgba(124,58,237,.12); border: 1px solid rgba(124,58,237,.25); }
+
+                .ag-cal-grid {
+                    margin-top: 1.1rem; display: grid; gap: .9rem;
+                    grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+                }
+                .ag-cal-block {
+                    background: rgba(107,114,128,.06); border-radius: 12px;
+                    padding: .85rem 1rem; display: flex; flex-direction: column; gap: .35rem;
+                }
+                .ag-cal-block-title {
+                    font-size: .68rem; text-transform: uppercase; letter-spacing: .07em;
+                    font-weight: 700; color: var(--muted);
+                }
+                .ag-cal-block-body { font-size: .82rem; line-height: 1.45; }
+                .ag-cal-block-body strong { color: var(--text); }
+                .ag-cal-hash {
+                    font-size: .72rem; color: #2563eb; font-weight: 600;
+                    word-break: break-word;
+                }
+                .ag-cal-days { display: flex; gap: .3rem; flex-wrap: wrap; }
+                .ag-cal-day {
+                    font-size: .68rem; font-weight: 700; padding: .18rem .5rem;
+                    border-radius: 6px; background: rgba(37,99,235,.1); color: #2563eb;
+                }
+
+                .ag-cal-list { margin-top: 1rem; display: flex; flex-direction: column; gap: .4rem; }
+                .ag-cal-row {
+                    display: flex; align-items: flex-start; gap: .75rem;
+                    padding: .55rem .75rem; border-radius: 10px;
+                    background: rgba(107,114,128,.06);
+                }
+                .ag-cal-row-time {
+                    font-size: .72rem; color: var(--muted); min-width: 120px;
+                    font-variant-numeric: tabular-nums;
+                }
+                .ag-cal-row-body { flex: 1 1 auto; font-size: .8rem; line-height: 1.5; min-width: 0; }
+                .ag-cal-row-area {
+                    font-weight: 700; color: #7c3aed; margin-right: .4rem;
+                }
+                .ag-cal-row-platforms {
+                    font-size: .7rem; color: var(--muted); white-space: nowrap;
+                    display: inline-flex; align-items: center; gap: .25rem;
+                }
+                .ag-cal-empty {
+                    padding: 1rem; text-align: center; font-size: .82rem;
+                    color: var(--muted); font-style: italic;
+                }
+                .ag-cal-error {
+                    margin-top: .85rem; font-size: .75rem; color: #dc2626;
+                    display: flex; align-items: center; gap: .4rem;
+                }
+                .ag-cal-foot {
+                    margin-top: .9rem; display: flex; align-items: center;
+                    justify-content: space-between; gap: .5rem; flex-wrap: wrap;
+                    font-size: .72rem; color: var(--muted);
+                }
+
                 @media (max-width: 640px) {
                     .ag-card { padding: 1.15rem 1.25rem; }
                     .ag-stats { gap: .9rem; }
+                    .ag-cal { padding: 1.15rem 1.25rem; }
+                    .ag-cal-row { flex-direction: column; gap: .3rem; }
+                    .ag-cal-row-time { min-width: 0; }
                 }
             `}</style>
 
+            {/* ---------- Content Calendar ---------- */}
+            {calendar && (
+                <div className="card ag-cal">
+                    <div className="ag-cal-head">
+                        <div className="ag-cal-title">
+                            <span className="ag-cal-icon" aria-hidden="true">
+                                <i className={`bi ${programAreaIcon(calendar.theme.programArea)}`} />
+                            </span>
+                            <div>
+                                <h3>Content calendar</h3>
+                                <p className="ag-cal-sub">
+                                    <span><strong>{calendar.theme.monthName}</strong> focus</span>
+                                    <span className="dot" />
+                                    <span className="ag-pill program">
+                                        <i className={`bi ${programAreaIcon(calendar.theme.programArea)}`} aria-hidden="true" />
+                                        {calendar.theme.programArea}
+                                    </span>
+                                    <span className="dot" />
+                                    <span>
+                                        Scheduler:{" "}
+                                        <span className={`ag-pill ${scheduler?.running ? "on" : "off"}`}>
+                                            <i className={`bi ${scheduler?.running ? "bi-check-circle-fill" : "bi-pause-circle-fill"}`} aria-hidden="true" />
+                                            {scheduler?.running ? "running" : "stopped"}
+                                        </span>
+                                    </span>
+                                </p>
+                            </div>
+                        </div>
+                        <div className="ag-actions" style={{ paddingTop: 0 }}>
+                            <button
+                                type="button"
+                                className="ag-btn ag-btn-primary"
+                                onClick={generatePlan}
+                                disabled={!isAdmin || planning}
+                                title={!isAdmin ? "Admin only" : undefined}
+                            >
+                                <i className={`bi ${planning ? "bi-arrow-repeat ag-spin" : "bi-stars"}`} aria-hidden="true" />
+                                {planning ? "Planning…" : "Generate plan now"}
+                            </button>
+                            <button
+                                type="button"
+                                className="ag-btn"
+                                onClick={toggleScheduler}
+                                disabled={!isAdmin || schedulerBusy}
+                                title={!isAdmin ? "Admin only" : undefined}
+                            >
+                                <i
+                                    className={`bi ${schedulerBusy
+                                        ? "bi-arrow-repeat ag-spin"
+                                        : scheduler?.running
+                                            ? "bi-stop-circle"
+                                            : "bi-play-circle"
+                                        }`}
+                                    aria-hidden="true"
+                                />
+                                {scheduler?.running ? "Stop auto-scheduler" : "Start auto-scheduler"}
+                            </button>
+                        </div>
+                    </div>
+
+                    {/* month snapshot */}
+                    <div className="ag-cal-grid">
+                        <div className="ag-cal-block">
+                            <span className="ag-cal-block-title">Themes this month</span>
+                            <div className="ag-cal-block-body">
+                                <strong>{calendar.theme.themes[0]}</strong>
+                                {calendar.theme.themes.length > 1 && (
+                                    <> · {calendar.theme.themes.slice(1).join(" · ")}</>
+                                )}
+                            </div>
+                        </div>
+                        <div className="ag-cal-block">
+                            <span className="ag-cal-block-title">Posting days</span>
+                            <div className="ag-cal-days">
+                                {calendar.theme.postDays.map((d) => (
+                                    <span key={d} className="ag-cal-day">
+                                        {DAY_LABELS[d] ?? d}
+                                    </span>
+                                ))}
+                                <span className="ag-cal-day" style={{ background: "rgba(5,150,105,.12)", color: "#059669" }}>
+                                    {calendar.theme.postHour}:00
+                                </span>
+                            </div>
+                        </div>
+                        <div className="ag-cal-block">
+                            <span className="ag-cal-block-title">Hashtags</span>
+                            <div className="ag-cal-hash">
+                                {calendar.theme.hashtags.join(" ")}
+                            </div>
+                        </div>
+                        <div className="ag-cal-block">
+                            <span className="ag-cal-block-title">Program areas</span>
+                            <div className="ag-cal-block-body" style={{ fontSize: ".76rem" }}>
+                                {calendar.programAreas.join(" · ")}
+                            </div>
+                        </div>
+                    </div>
+
+                    {/* upcoming scheduled posts */}
+                    <div className="ag-cal-list">
+                        <div className="ag-cal-block-title">Upcoming scheduled posts</div>
+                        {calendar.scheduledPosts.length === 0 ? (
+                            <div className="ag-cal-empty">
+                                No posts scheduled yet — click “Generate plan now” to fill the week.
+                            </div>
+                        ) : (
+                            calendar.scheduledPosts.slice(0, 6).map((p) => (
+                                <div key={p.id} className="ag-cal-row">
+                                    <span className="ag-cal-row-time">
+                                        <i className="bi bi-clock" aria-hidden="true" />{" "}
+                                        {formatScheduled(p.scheduled_for)}
+                                    </span>
+                                    <span className="ag-cal-row-body">
+                                        {p.external_ids?.program_area && (
+                                            <span className="ag-cal-row-area">
+                                                [{p.external_ids.program_area}]
+                                            </span>
+                                        )}
+                                        {p.content.slice(0, 120)}
+                                        {p.content.length > 120 ? "…" : ""}
+                                    </span>
+                                    <span className="ag-cal-row-platforms">
+                                        {p.platforms.includes("facebook") && (
+                                            <i className="bi bi-facebook" aria-hidden="true" />
+                                        )}
+                                        {p.platforms.includes("instagram") && (
+                                            <i className="bi bi-instagram" aria-hidden="true" />
+                                        )}
+                                        {p.media_url && (
+                                            <i className="bi bi-image" aria-hidden="true" />
+                                        )}
+                                    </span>
+                                </div>
+                            ))
+                        )}
+                    </div>
+
+                    {scheduler?.lastError && (
+                        <div className="ag-cal-error">
+                            <i className="bi bi-exclamation-triangle-fill" aria-hidden="true" />
+                            {scheduler.lastError}
+                        </div>
+                    )}
+
+                    {scheduler?.lastRunAt && (
+                        <div className="ag-cal-foot">
+                            <span>
+                                Last scheduler run {relativeTime(scheduler.lastRunAt)}
+                                {scheduler.lastResult && (
+                                    <>
+                                        {" · "}
+                                        {scheduler.lastResult.planned} planned,{" "}
+                                        {scheduler.lastResult.published} published
+                                    </>
+                                )}
+                            </span>
+                            {calendar.upcomingSlots.length > 0 && (
+                                <span>
+                                    {calendar.upcomingSlots.length} slot
+                                    {calendar.upcomingSlots.length === 1 ? "" : "s"} queued
+                                    for the next 14 days
+                                </span>
+                            )}
+                        </div>
+                    )}
+                </div>
+            )}
+
+            {/* ---------- Agents summary ---------- */}
             <div className="ag-summary">
                 <div className="ag-summary-title">
                     <span className="ag-summary-icon" aria-hidden="true">
@@ -204,6 +573,7 @@ export function Agents() {
                 </div>
             </div>
 
+            {/* ---------- Agents grid ---------- */}
             {agents.length === 0 ? (
                 <div className="card">
                     <div className="ag-empty">
