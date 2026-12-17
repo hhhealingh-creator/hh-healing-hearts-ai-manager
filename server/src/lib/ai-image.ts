@@ -83,7 +83,7 @@ export interface ImageGenOptions {
     quality?: "low" | "medium" | "high";
     addLogo?: boolean;
     variantSeed?: string;
-    preset?: PlatformPreset; // NEW
+    preset?: PlatformPreset;
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -113,6 +113,7 @@ export type FlyerElement =
 
 // ─────────────────────────────────────────────────────────────────────────────
 // PURPOSE PRESETS — CTAs upgraded to encourage meaningful engagement
+// (examples avoid the banned-phrase list used by the copy model)
 // ─────────────────────────────────────────────────────────────────────────────
 
 interface PurposeSpec {
@@ -126,28 +127,28 @@ const PURPOSES: Record<FlyerPurpose, PurposeSpec> = {
         label: "Donation / Fundraising",
         contentHint:
             "fundraising appeal; emphasise impact and generosity; sensitive, hopeful tone; include a concrete impact figure if it fits",
-        ctaExamples: "Be Part of the Change · Fuel the Mission · Champion the Cause · Give Hope Today",
+        ctaExamples: "Give Hope Today · Support the Work · Stand With Families · Help Us Show Up",
     },
     event: {
         label: "Event Announcement",
         contentHint: "specific event with date, time, venue; invite warmly; celebratory or informative tone",
-        ctaExamples: "Reserve Your Place · Join Us · Come Together · Claim Your Seat",
+        ctaExamples: "Reserve Your Place · Come Through · Save Your Seat · Be There",
     },
     "community-outreach": {
         label: "Community Outreach",
         contentHint:
             "reach and welcome new communities; inclusive, service-oriented language; name the neighbourhood if available",
-        ctaExamples: "Connect With Us · Partner With Us · Get Involved · Visit Us",
+        ctaExamples: "Connect With Us · Partner With Us · Get Involved · Stop By",
     },
     awareness: {
         label: "Awareness Campaign",
         contentHint: "raise awareness; stat-driven; urgent but dignified; keep hope in the frame",
-        ctaExamples: "Be Part of the Change · Spread the Word · Take Action · Share This",
+        ctaExamples: "Spread the Word · Take Action · Share This · Speak Up",
     },
     volunteer: {
         label: "Volunteer Recruitment",
         contentHint: "recruit volunteers; welcoming, benefit-focused; mention time commitment if relevant",
-        ctaExamples: "Volunteer With Us · Join Our Team · Make a Difference · Get Started",
+        ctaExamples: "Volunteer With Us · Lend a Hand · Join Our Team · Get Started",
     },
     program: {
         label: "Program Overview",
@@ -157,7 +158,7 @@ const PURPOSES: Record<FlyerPurpose, PurposeSpec> = {
     general: {
         label: "General / Other",
         contentHint: "general message; friendly, warm tone; no specific ask required",
-        ctaExamples: "Be Part of the Change · Learn More · Get Involved · Contact Us",
+        ctaExamples: "Learn More · Get Involved · Contact Us · Reach Out",
     },
 };
 
@@ -166,29 +167,43 @@ const PURPOSES: Record<FlyerPurpose, PurposeSpec> = {
 // ─────────────────────────────────────────────────────────────────────────────
 
 const CREATIVE_ANGLES = [
-    "lead with a specific emotional moment (hands, eyes, a small gesture)",
-    "lead with one concrete number or impact stat",
-    "lead with a warm question that invites the reader in",
-    "lead with a place name or setting detail",
-    "lead with a personal-sounding voice (\"When I first walked in…\")",
-    "lead with a benefit to the reader or community",
-    "lead with a brief story fragment (\"Last spring, one neighbour…\")",
-    "lead with a direct invitation (\"You're invited…\")",
-    "lead with a bold single-line statement",
-    "lead with the event/venue name as the anchor",
+    "POST OPENING VARIATION RULES:",
+    "- Vary the opening of every post to avoid repetitive AI-generated introductions.",
+    "- Choose ONE opening approach that best fits the content. Do not combine multiple approaches unnecessarily.",
+    "- Lead with a specific emotional moment, such as a meaningful gesture, a person's expression, or a small act of kindness, only when supported by the source material.",
+    "- Lead with one concrete number, achievement, or impact statistic when reliable data is available.",
+    "- Lead with a warm, thoughtful question that invites readers to reflect or engage.",
+    "- Lead with a place name, location, or setting detail when relevant and provided.",
+    "- Use a personal-sounding narrative voice only when an authentic first-person account is provided. Never invent personal experiences.",
+    "- Lead with a clear benefit to the reader or the community.",
+    "- Open with a brief story fragment when a real story or experience is provided.",
+    "- Lead with a direct invitation when the post involves an actual event, activity, or opportunity.",
+    "- Use a bold, memorable single-line statement when it suits the message.",
+    "- Lead with the event or venue name when that information is central to the post.",
+    "- Avoid using the same opening style in consecutive posts whenever possible.",
+    "- Do not force emotional hooks, questions, statistics, stories, or invitations into content where they don't fit.",
+    "- Never fabricate names, locations, statistics, personal experiences, testimonials, or event details.",
+    "- Keep the opening natural, relevant, engaging, and consistent with the compassionate voice of HH Healing Hearts Inc."
 ];
 
 const CREATIVE_TONES = [
-    "warm and heartfelt",
-    "urgent but dignified",
-    "celebratory and joyful",
-    "quiet and reflective",
-    "hopeful and forward-looking",
-    "friendly and conversational",
-    "bold and confident",
-    "tender and personal",
-    "grateful and celebratory",
-    "calm and authoritative",
+    "POST TONE VARIATION RULES:",
+    "- Choose ONE primary tone that best matches the subject, purpose, and emotional context of the post.",
+    "- Warm and heartfelt: Express genuine care, compassion, and emotional connection.",
+    "- Urgent but dignified: Communicate importance and encourage timely action without creating panic, guilt, or pressure.",
+    "- Celebratory and joyful: Share achievements, milestones, and positive moments with genuine enthusiasm.",
+    "- Quiet and reflective: Use thoughtful, gentle language for remembrance, healing, awareness, and meaningful reflection.",
+    "- Hopeful and forward-looking: Focus on possibilities, progress, encouragement, and realistic optimism.",
+    "- Friendly and conversational: Sound approachable, natural, and relatable, as though speaking directly to the community.",
+    "- Bold and confident: Communicate important messages with clarity, conviction, and purpose without sounding aggressive.",
+    "- Tender and personal: Use gentle, compassionate language that acknowledges individual experiences and emotions without inventing personal stories.",
+    "- Grateful and celebratory: Express sincere appreciation for supporters, volunteers, donors, partners, and community contributions.",
+    "- Calm and authoritative: Communicate important information with clarity, professionalism, reassurance, and credibility.",
+    "- Vary the selected tone across consecutive posts to avoid repetitive communication.",
+    "- Match the tone to the subject. Sensitive topics such as grief, trauma, and personal struggles require particular care.",
+    "- Never force excitement into serious messages or urgency into ordinary announcements.",
+    "- Avoid exaggerated emotions, artificial enthusiasm, manipulative language, and unsupported promises.",
+    "- Maintain the compassionate, respectful, and trustworthy identity of HH Healing Hearts Inc."
 ];
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -196,12 +211,23 @@ const CREATIVE_TONES = [
 // ─────────────────────────────────────────────────────────────────────────────
 
 const MOOD_HINTS: Record<ImageMood, string> = {
-    celebratory: "joyful, bright, upward momentum, raised hands or open gestures, genuine smiles, festive but tasteful — no confetti cliché",
-    contemplative: "quiet, soft window light, gentle gestures, reflective postures, intimate framing",
-    warm: "welcoming, human-centred, approachable, open body language, soft daylight",
-    urgent: "direct gaze, crisp high contrast, action-oriented framing, strong headline energy",
-    dignified: "poised, respectful, editorial gravitas, timeless composition, restrained colour",
-    hopeful: "golden warm light, forward-looking gaze, sunrise palette overtones, calm upward composition",
+    celebratory:
+        "Joyful, bright, upward momentum, raised hands or open gestures, genuine smiles, festive but tasteful atmosphere. Avoid cliché confetti effects.",
+
+    contemplative:
+        "Quiet atmosphere, soft window light, gentle gestures, reflective postures, intimate framing, subtle emotional depth.",
+
+    warm:
+        "Welcoming, human-centred, approachable atmosphere, open body language, natural human interaction, soft daylight, inviting composition.",
+
+    urgent:
+        "Direct gaze, crisp high contrast, action-oriented framing, strong headline energy, clear visual hierarchy, purposeful composition. Communicate urgency without creating fear or panic.",
+
+    dignified:
+        "Poised, respectful, editorial gravitas, timeless composition, restrained colour palette, thoughtful visual balance, understated elegance.",
+
+    hopeful:
+        "Golden warm light, forward-looking gaze, sunrise palette overtones, calm upward composition, gentle optimism, and a sense of possibility."
 };
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -209,110 +235,296 @@ const MOOD_HINTS: Record<ImageMood, string> = {
 // ─────────────────────────────────────────────────────────────────────────────
 
 const PHOTO_STYLES: Record<string, { label: string; hint: string }> = {
-    warm: { label: "Warm documentary", hint: "warm documentary photography; natural window light; 50mm-equivalent; shallow depth of field; Portra-400 grade" },
-    studio: { label: "Studio portrait", hint: "clean studio portrait; seamless cream backdrop; softbox key + subtle rim; 85mm-equivalent; natural skin" },
-    lifestyle: { label: "Lifestyle candid", hint: "candid lifestyle photography; 35mm-equivalent; bokeh background; real laughter; Portra-400" },
-    editorial: { label: "Editorial magazine", hint: "editorial magazine photography; wide cinematic crop; muted grade toward cream and green; rule-of-thirds" },
-    outdoor: { label: "Outdoor golden hour", hint: "golden-hour photography; warm rim light; 85mm-equivalent; backlit hair glow; gentle flare" },
-    "flat-lay": { label: "Flat lay / still life", hint: "overhead flat-lay; cream linen backdrop; soft directional light; meaningful objects; editorial styling" },
+    warm: {
+        label: "Warm documentary",
+        hint: "authentic documentary photography; warm natural window light; candid human interactions; 50mm-equivalent lens; shallow depth of field; subtle Kodak Portra 400-inspired colour grading; natural skin tones; emotionally genuine moments"
+    },
+
+    studio: {
+        label: "Studio portrait",
+        hint: "professional studio portrait photography; seamless warm cream backdrop; softbox key lighting with subtle rim light; 85mm-equivalent portrait lens; natural skin texture; relaxed expressions; elegant and timeless composition"
+    },
+
+    lifestyle: {
+        label: "Lifestyle candid",
+        hint: "natural lifestyle documentary photography; spontaneous candid moments; genuine laughter and human connection; 35mm-equivalent lens; softly blurred background; warm natural colour grading; authentic everyday environments"
+    },
+
+    editorial: {
+        label: "Editorial magazine",
+        hint: "high-end editorial magazine photography; wide cinematic composition; sophisticated muted colour grading with warm cream and natural green tones; rule-of-thirds composition; balanced negative space; professional visual storytelling"
+    },
+
+    outdoor: {
+        label: "Outdoor golden hour",
+        hint: "natural outdoor portrait photography during golden hour; warm directional sunlight; subtle rim lighting; 85mm-equivalent portrait lens; gentle atmospheric lens flare; natural skin tones; peaceful outdoor setting"
+    },
+
+    "flat-lay": {
+        label: "Flat lay / still life",
+        hint: "professional overhead flat-lay photography; warm cream linen backdrop; soft directional natural lighting; carefully arranged meaningful everyday objects; subtle shadows; elegant editorial styling; clean balanced composition"
+    }
 };
 
 const PHOTO_FRAMINGS: string[] = [
-    "wide environmental portrait with generous negative space",
-    "medium two-shot of people connecting, shallow depth of field",
-    "close-up candid moment of human connection",
-    "overhead flat-lay of meaningful objects with soft shadows",
-    "low-angle portrait against a soft natural backdrop",
-    "detail shot of hands, texture, and craftsmanship",
-    "three-quarter environmental portrait with context",
-];
+    "wide environmental portrait with generous negative space for text placement, subject positioned using the rule of thirds",
 
+    "medium two-shot of people connecting naturally, authentic interaction, shallow depth of field, balanced composition",
+
+    "intimate close-up candid moment of human connection, natural facial expressions, subtle emotional detail, softly blurred background",
+
+    "overhead flat-lay of meaningful everyday objects, carefully arranged composition, soft directional lighting, delicate natural shadows",
+
+    "slightly low-angle portrait against a soft natural backdrop, confident yet approachable posture, balanced perspective",
+
+    "intimate detail shot of hands, meaningful gestures, natural textures, and craftsmanship, with soft directional light",
+
+    "three-quarter environmental portrait showing the subject within a meaningful setting, contextual background, natural perspective",
+
+    "wide documentary-style community scene capturing genuine interaction, environmental context, and natural human movement",
+
+    "over-the-shoulder composition showing a meaningful interaction, authentic perspective, and subtle background depth",
+
+    "side-profile portrait near a window, soft natural light, reflective expression, and understated emotional atmosphere",
+
+    "eye-level portrait with direct but approachable eye contact, natural posture, and uncluttered background",
+
+    "silhouette composition against warm natural light, thoughtful framing, and subtle visual storytelling",
+
+    "asymmetrical editorial composition with intentional negative space, refined visual hierarchy, and balanced subject placement",
+
+    "medium-wide group portrait capturing authentic community connection, relaxed body language, and natural expressions"
+];
 // ─────────────────────────────────────────────────────────────────────────────
 // SCENE DIVERSITY DIMENSIONS
 // ─────────────────────────────────────────────────────────────────────────────
 
+
 const SCENE_DIMENSIONS = {
     age: [
         "young children (ages 6–10)",
-        "teenagers (13–17)",
-        "young adults (early 20s)",
-        "middle-aged adults (30s–40s)",
-        "seniors (60s+)",
-        "an intergenerational mix of grandparents and grandchildren",
-        "families with young kids",
-        "a mixed-age cast from 20s to 70s",
+        "pre-teens (ages 11–12)",
+        "teenagers (ages 13–17)",
+        "young adults (ages 18–25)",
+        "adults (ages 26–39)",
+        "middle-aged adults (ages 40–59)",
+        "seniors (ages 60–80+)",
+        "an intergenerational mix of grandparents, parents, and grandchildren",
+        "families with young children",
+        "a diverse mixed-age group spanning 20s to 70s",
     ],
+
     activity: [
-        "planting seedlings in soil with their hands",
-        "serving warm food from a large pot",
-        "handing a paper bag to someone",
-        "packing cardboard boxes into a truck",
-        "painting a wall with rollers",
-        "reading a picture book together on a bench",
-        "walking together along a path",
-        "cooking together in a small kitchen",
-        "sorting donated clothing into piles",
-        "holding a child's hand while crossing",
-        "distributing water bottles from a cooler",
-        "building a wooden frame with hand tools",
-        "playing acoustic instruments",
-        "drawing with children at a low table",
-        "carrying groceries up porch steps",
-        "sweeping a community space",
+        "planting seedlings together in prepared soil",
+        "serving warm food to community members",
+        "handing a grocery bag to someone with care",
+        "packing donated supplies into cardboard boxes",
+        "painting a community wall together",
+        "reading a picture book with children",
+        "walking together along a peaceful path",
+        "preparing a meal in a shared community kitchen",
+        "sorting donated clothing into organized piles",
+        "helping an older person cross a pathway",
+        "distributing drinking water to community members",
+        "building a simple wooden structure with hand tools",
+        "playing acoustic instruments together",
+        "drawing and painting with children at a low table",
+        "carrying groceries into someone's home",
+        "cleaning and organizing a shared community space",
+        "listening attentively to someone sharing their experience",
+        "helping a child with homework at a table",
+        "arranging donated books on library shelves",
+        "welcoming visitors at a community gathering",
+        "sharing a quiet conversation on a park bench",
+        "preparing care packages for families",
+        "teaching practical skills in a small workshop",
+        "supporting someone through a difficult moment",
+        "celebrating a community achievement with a group",
     ],
+
     setting: [
         "a sunlit community kitchen with stainless-steel counters",
-        "a leafy suburban park under tall oak trees",
-        "a small wooden porch with a screen door",
-        "a rural farm field at the edge of a red barn",
-        "a warmly-lit school gymnasium with painted floor lines",
+        "a leafy neighbourhood park beneath mature trees",
+        "a modest wooden porch with a welcoming entrance",
+        "a rural farm field beside a traditional barn",
+        "a warmly lit school gymnasium",
         "a neighbourhood community hall with folding chairs",
         "a courtyard with terracotta tiles and potted plants",
-        "a shaded urban playground with painted concrete",
-        "a small church basement with long wooden tables",
-        "an open-air market stall with wooden crates",
-        "a hospital waiting area with pale green walls",
-        "a residential living room with deep natural light",
-        "a public library reading nook with tall shelves",
-        "a laundromat with rows of machines",
-        "a bus stop bench on a quiet street",
-        "a rooftop garden with planters and city skyline",
+        "a shaded urban playground",
+        "a community centre with long wooden tables",
+        "an open-air market with wooden produce crates",
+        "a welcoming hospital waiting area",
+        "a residential living room filled with natural light",
+        "a public library reading corner with tall shelves",
+        "a neighbourhood laundry facility",
+        "a quiet bus stop along a residential street",
+        "a rooftop garden overlooking a city",
+        "a community garden with raised planting beds",
+        "a modest home with an open and welcoming living space",
+        "a rural village gathering area",
+        "a modern community health and wellness centre",
+        "a school courtyard with colourful murals",
+        "a small workshop with practical tools and wooden tables",
+        "an outdoor community event space",
+        "a peaceful walking trail surrounded by greenery",
     ],
+
     season: [
-        "mid-spring with fresh green leaves and soft warm light",
-        "high summer with long shadows and intense sun",
-        "late autumn with golden leaves and crisp air",
-        "early winter with soft grey sky and warm layers",
-        "early-morning mist with low soft sun",
+        "mid-spring with fresh green leaves and gentle sunlight",
+        "high summer with bright natural light and long shadows",
+        "late autumn with golden leaves and cooler air",
+        "early winter with soft grey skies and warm clothing",
+        "early-morning mist with gentle sunlight",
         "late-afternoon golden hour",
-        "overcast diffused daylight",
+        "overcast daylight with soft diffused lighting",
+        "a tropical dry season with warm sunshine",
+        "a tropical rainy season with lush green surroundings",
+        "a mild temperate season with fresh vegetation",
     ],
+
     clothing: [
-        "casual denim and cotton in muted, individual, non-matching tones",
-        "sweaters and light jackets in warm autumn colours",
-        "seasonal clothing in natural earth tones",
-        "modest everyday clothes with visible personal character",
-        "work clothes: aprons, rolled sleeves, practical shoes",
-        "handmade or vintage pieces with visible wear",
+        "casual denim and cotton in individual muted tones",
+        "sweaters and light jackets in warm seasonal colours",
+        "comfortable everyday clothing in natural earth tones",
+        "modest everyday clothing with individual personality",
+        "practical work clothing including aprons and comfortable shoes",
+        "handmade or vintage clothing with natural texture",
+        "smart casual community-event clothing",
+        "comfortable traditional and contemporary clothing appropriate to the setting",
+        "simple professional attire for volunteers and community workers",
+        "weather-appropriate clothing with natural, coordinated colours",
     ],
+
     camera: [
         "eye-level natural mid-shot",
-        "slightly low angle emphasising dignity",
-        "over-the-shoulder at a conversational distance",
-        "medium-wide establishing shot with subjects in real context",
-        "close two-shot capturing an interaction",
-        "documentary wide with the subject off-centre",
+        "slightly low-angle portrait emphasizing dignity",
+        "over-the-shoulder framing at a conversational distance",
+        "medium-wide establishing shot showing people in their environment",
+        "close two-shot capturing a genuine interaction",
+        "documentary wide-angle composition with the subject off-centre",
+        "intimate close-up capturing natural expressions",
+        "three-quarter portrait with environmental context",
+        "candid side-angle documentary framing",
+        "balanced group composition with natural depth",
+        "wide environmental portrait with generous negative space",
+    ],
+
+    peopleCount: [
+        "a single person",
+        "two people having a meaningful conversation",
+        "a small group of 3–4 people",
+        "a medium-sized group of 5–8 people",
+        "a large community gathering of 10 or more people",
+        "a small family group",
+        "a diverse intergenerational group",
+    ],
+
+    timeOfDay: [
+        "early morning",
+        "mid-morning",
+        "late morning",
+        "early afternoon",
+        "mid-afternoon",
+        "late-afternoon golden hour",
+        "sunset",
+        "early evening",
+        "dusk with soft ambient light",
+    ],
+
+    emotion: [
+        "quiet focus",
+        "genuine shared laughter",
+        "gentle determination",
+        "open curiosity",
+        "contented calm",
+        "earnest care",
+        "quiet gratitude",
+        "thoughtful reflection",
+        "reassurance and comfort",
+        "subtle excitement",
+        "confidence and dignity",
+        "belonging and connection",
+        "peaceful optimism",
+        "compassionate attentiveness",
+    ],
+
+    bodyLanguage: [
+        "leaning toward each other during conversation",
+        "working shoulder to shoulder",
+        "crouching to communicate at a child's eye level",
+        "gesturing naturally while telling a story",
+        "listening with visible attention",
+        "offering a reassuring hand gesture",
+        "sharing a genuine smile",
+        "standing comfortably side by side",
+        "making natural eye contact",
+        "working together with relaxed posture",
+        "sitting comfortably in thoughtful conversation",
+        "offering practical help with open body language",
+    ],
+
+    weather: [
+        "clear blue sky",
+        "soft overcast daylight",
+        "light seasonal drizzle",
+        "gentle breeze moving surrounding foliage",
+        "warm atmospheric haze",
+        "fresh air after rainfall",
+        "soft morning mist",
+        "bright sunshine with natural shadows",
+    ],
+
+    // Additional dimensions for greater scene diversity.
+
+    diversity: [
+        "a naturally diverse group of people with varied appearances and backgrounds",
+        "a community group representing different generations",
+        "individuals with varied personal styles and appearances",
+        "a balanced mix of different ages and abilities",
+        "a culturally diverse group interacting naturally",
+    ],
+
+    environmentDetails: [
+        "natural plants and greenery",
+        "simple handmade decorations",
+        "wooden furniture and everyday objects",
+        "subtle community artwork",
+        "books and educational materials",
+        "practical volunteer supplies",
+        "natural fabrics and textured surfaces",
+        "realistic everyday household details",
+        "subtle signs of an active community space",
+    ],
+
+    composition: [
+        "balanced visual composition with natural negative space",
+        "rule-of-thirds framing",
+        "layered foreground and background depth",
+        "asymmetrical editorial composition",
+        "intimate framing focused on human interaction",
+        "wide storytelling composition showing environmental context",
+    ],
+
+    visualAuthenticity: [
+        "photorealistic human anatomy and natural proportions",
+        "realistic hands and anatomically correct fingers",
+        "natural skin texture without excessive retouching",
+        "believable facial expressions and body movements",
+        "realistic environmental lighting and shadows",
+        "authentic documentary photography rather than staged advertising",
     ],
 };
+
 
 // ─────────────────────────────────────────────────────────────────────────────
 // HELPERS
 // ─────────────────────────────────────────────────────────────────────────────
 
+
 function resolveSeed(opts: ImageGenOptions): string {
-    const raw = opts.variantSeed?.trim();
-    if (raw && !raw.endsWith("#0")) return raw;
-    return `${opts.prompt}|${Date.now()}|${Math.random().toString(36).slice(2, 8)}`;
+    const base = opts.variantSeed?.trim() || opts.prompt;
+    const entropy = `${Date.now()}|${Math.random().toString(36).slice(2, 10)}`;
+    return `${base}|${entropy}`;
 }
 
 function hashSeed(input: string): number {
@@ -359,24 +571,90 @@ function buildSceneDiversityBlock(seed: string): string {
     const season = pickFrom(SCENE_DIMENSIONS.season, seed, "season");
     const clothing = pickFrom(SCENE_DIMENSIONS.clothing, seed, "clothing");
     const camera = pickFrom(SCENE_DIMENSIONS.camera, seed, "camera");
+    const peopleCount = pickFrom(SCENE_DIMENSIONS.peopleCount, seed, "peopleCount");
+    const timeOfDay = pickFrom(SCENE_DIMENSIONS.timeOfDay, seed, "timeOfDay");
+    const emotion = pickFrom(SCENE_DIMENSIONS.emotion, seed, "emotion");
+    const bodyLanguage = pickFrom(SCENE_DIMENSIONS.bodyLanguage, seed, "bodyLanguage");
+    const weather = pickFrom(SCENE_DIMENSIONS.weather, seed, "weather");
 
-    return `SCENE DIRECTION for THIS generation (specific — override your usual defaults):
-- Subjects: ${age}; a genuinely mixed cast of ethnicities, body types, hair styles, and life stages; real individuals with distinct faces
+    return `SCENE DIRECTION FOR THIS GENERATION
+Follow these instructions literally. They override generic visual defaults.
+
+SCENE DETAILS:
+- Subjects: ${age}. Cast a genuinely varied group across ethnicities, skin tones, body types, hairstyles, facial features, and life stages. Each person must look like a distinct individual.
+- Cast size: ${peopleCount}
 - Primary action: ${activity}
 - Setting: ${setting}
-- Season & light: ${season}
-- Clothing: ${clothing} — every person dressed differently, individual pieces
-- Camera: ${camera}
+- Time of day: ${timeOfDay}
+- Weather and lighting: ${weather}; ${season}
+- Emotional atmosphere: ${emotion}
+- Body language: ${bodyLanguage}
+- Clothing: ${clothing}. Give every person an individual outfit with different colours, cuts, fabrics, and styling.
+- Camera direction: ${camera}
 
-CASTING RULES (hard):
-- NO matching uniforms, NO identical branded volunteer t-shirts, NO matching caps or lanyards
-- NO stock-photo cast of the same demographic repeated — the group must reflect real, visible diversity across age, ethnicity, body, and dress
-- NO posed "volunteers smiling at camera" group shot — capture people mid-action, absorbed in what they are doing
-- NO perfect white background, NO seamless studio backdrop (unless the direction above says studio)
-- Each face must look like a specific person, not a template
+CASTING RULES — STRICT:
+- NO matching uniforms.
+- NO identical branded volunteer T-shirts.
+- NO matching caps, lanyards, or coordinated outfits.
+- Every person must visibly differ in age, ethnicity, body type, hairstyle, facial features, and clothing.
+- Avoid the familiar stock-photo arrangement of diverse volunteers smiling directly at the camera.
+- Capture people naturally engaged in the activity, focused on one another or on their tasks.
+- Expressions must feel spontaneous and believable, not staged or exaggerated.
+- Give each visible face its own distinct identity. Avoid duplicated faces, repeated facial features, or template-like appearances.
+- Do not make everyone look like a model or pose for the camera.
+- Keep interactions natural, respectful, and appropriate to the setting.
 
-VARIETY MANDATE: These scene details are unique to this generation. Do NOT fall back to your training prior of "diverse volunteers in matching t-shirts smiling in a park." Honor the direction above literally.`;
+VARIETY MANDATE:
+These scene details are specific to this image generation. Do not replace them with generic nonprofit imagery or familiar stock-photo compositions.
+
+The previous flyer used:
+- Cast size: medium group
+- Time of day: mid-afternoon
+- Emotion: quiet focus
+- Body language: working side by side
+
+Avoid repeating that combination. Make this generation visibly different in its group arrangement, atmosphere, activity, and composition.
+
+Do not default to diverse volunteers in matching T-shirts smiling in a park. Follow the supplied scene direction, preserve the individuality of every subject, and create a believable documentary-style moment.
+
+FINAL REQUIREMENT:
+The generated image must communicate a real moment unfolding naturally, not a staged promotional photograph.`;
 }
+
+// ─────────────────────────────────────────────────────────────────────────────
+// HUMAN COPY RULES (shared with flyer copy + regeneration)
+// ─────────────────────────────────────────────────────────────────────────────
+
+const HUMAN_COPY_RULES = [
+    `HUMAN COPY RULES (STRICT — FOLLOW EVERY RULE):`,
+
+    `- Write like a real, thoughtful person, not a marketing bot, corporate brochure, or AI assistant.`,
+    `- Use natural contractions where appropriate ("we're", "you'll", "it's", "that's").`,
+    `- Vary sentence length, rhythm, openings, and paragraph structure. Let some sentences be short and direct.`,
+    `- Prefer specific, meaningful language over vague inspirational statements.`,
+    `- Include ONE concrete detail from the supplied information, such as a place, date, activity, number, event, or person's first name, when one is available.`,
+    `- NEVER invent a name, location, date, statistic, personal experience, quotation, testimonial, event, or organizational achievement to make the copy sound more authentic.`,
+    `- If no concrete detail is supplied, write naturally without fabricating one.`,
+    `- Preserve the original meaning, facts, context, and communication goal. Do not exaggerate or change the message.`,
+    `- Avoid predictable sentence patterns, repetitive openings, artificial transitions, unnecessary repetition, and forced emotional language.`,
+    `- Use plain, conversational language. Avoid unnecessary jargon, buzzwords, and overly polished corporate expressions.`,
+    `- Make the writing sound natural when read aloud.`,
+
+    `BANNED PHRASES (NEVER USE):`,
+    `"join us", "together we can", "make a difference", "empower", "elevate", "unlock", "delve", "in today's world", "it's not just X, it's Y", "we believe", "at the heart of", "be part of the change", "fuel the mission", "champion the cause".`,
+
+    `STYLE RESTRICTIONS:`,
+    `- No excessive em dashes or strings of dash-separated thoughts.`,
+    `- No emojis unless explicitly requested.`,
+    `- No unnecessary hashtags or hashtag-stuffed sentences.`,
+    `- No generic inspirational endings or forced calls to action.`,
+    `- Never begin with "As" or "When it comes to".`,
+    `- Never end with "Together, ..." or a variation of that phrase.`,
+    `- Avoid exaggerated claims, artificial enthusiasm, and emotional manipulation.`,
+
+    `FINAL QUALITY CHECK:`,
+    `Before returning the copy, check that it sounds human, respects the supplied facts, contains no invented details, avoids every banned phrase, and communicates the intended message clearly.`,
+].join("\n");
 
 // ─────────────────────────────────────────────────────────────────────────────
 // CONTENT STRUCTURING
@@ -412,54 +690,198 @@ async function structureContent(
         .trim();
 
     const userContent = captionClean
-        ? `USER'S CAPTION (primary source — reshape into flyer format; do NOT copy verbatim or preserve hashtags/emojis/URLs):\n"${captionClean}"\n\nADDITIONAL BRIEF (secondary direction):\n${prompt.trim()}`
-        : `CREATIVE BRIEF (no caption provided — generate fresh copy from this):\n${prompt.trim()}`;
+        ? `CONTENT SOURCE AND CREATIVE DIRECTION
 
-    try {
+USER'S CAPTION (PRIMARY SOURCE):
+The following caption contains the original message and factual information. Use it as the foundation for the flyer copy.
+
+"${captionClean}"
+
+CAPTION RULES:
+- Preserve the original meaning, purpose, important details, and factual information.
+- Reshape the wording into concise, engaging flyer copy. Do not simply copy it word for word.
+- Do not remove important names, dates, locations, contact details, or event information.
+- Remove existing hashtags, emojis, and URLs from the rewritten copy unless they are essential to the message or explicitly requested.
+- Do not introduce facts, promises, statistics, or claims that aren't supported by the caption or additional brief.
+
+ADDITIONAL BRIEF (SECONDARY CREATIVE DIRECTION):
+${prompt.trim()}
+
+PRIORITY RULE:
+The caption determines WHAT the flyer communicates. The additional brief determines HOW the message should be presented. If the brief conflicts with the caption's factual information, preserve the caption's facts.`
+        : `CREATIVE BRIEF (NO CAPTION PROVIDED):
+
+${prompt.trim()}
+
+INSTRUCTIONS:
+- Generate original flyer copy based on the supplied creative brief.
+- Follow the requested purpose, audience, tone, and intended message.
+- Do not invent names, dates, locations, statistics, contact details, or organizational claims.
+- If essential information is missing, avoid making assumptions or presenting invented details as facts.
+- Keep the copy concise, natural, engaging, and suitable for a visual flyer.`; try {
         const res = await fetch(`${OPENAI_BASE}/chat/completions`, {
             method: "POST",
-            headers: { "content-type": "application/json", authorization: `Bearer ${OPENAI_API_KEY}` },
+            headers: {
+                "content-type": "application/json",
+                authorization: `Bearer ${OPENAI_API_KEY}`,
+            },
             body: JSON.stringify({
                 model: TEXT_MODEL,
                 temperature: 0.85,
-                presence_penalty: 0.6,
-                frequency_penalty: 0.4,
+                presence_penalty: 0.65,
+                frequency_penalty: 0.45,
                 response_format: { type: "json_object" },
                 messages: [
                     {
                         role: "system",
                         content:
-                            `You write flyer copy for a non-profit called HH Healing Hearts Inc. ` +
-                            `Every call must produce FRESH, UNIQUE copy — never repeat wording, sentence structure, or CTA phrasing from previous calls. ` +
-                            `Treat each request as a new creative brief.\n\n` +
-                            `Return ONLY a JSON object with these keys:\n` +
-                            `- headline: string, <=8 words, punchy, required\n` +
-                            `- kicker: string, <=4 words, e.g. "Join Us" / "You're Invited" / "Save the Date"\n` +
-                            `- body: string, 1-2 short sentences, <=30 words\n` +
-                            `- cta: string, 2-4 words, imperative, encourages meaningful engagement (e.g. "Be Part of the Change", "Fuel the Mission") — never "Click Here"\n` +
-                            `- date: string (e.g. "Saturday, April 12") or "" if absent\n` +
-                            `- venue: string (e.g. "Riverside Park") or "" if absent\n` +
-                            `- website: string — always "${BRAND.website}"\n` +
-                            `- tagline: string — always "${BRAND.tagline}"\n\n` +
-                            `Rules:\n` +
-                            `- Preserve proper nouns EXACTLY as written (names, places, dates).\n` +
-                            `- Always use the organization name "HH Healing Hearts Inc." — never "Healing Hearts" alone or "Healing Hearts Inc."\n` +
-                            `- Real English only. No lorem ipsum, no gibberish, no misspellings.\n` +
-                            `- No hashtags, emojis, URLs beyond the website field, @mentions, or markdown.\n` +
-                            `- If a USER'S CAPTION is provided: extract the core message, headline idea, date, venue, and ask from it. Do not simply copy it.\n` +
-                            `- If no caption: write fresh copy from the brief.\n` +
-                            `- No extra keys in the response.` +
-                            (purposeSpec
-                                ? `\n\nFLYER PURPOSE: ${purposeSpec.label}. ` +
-                                `Content style: ${purposeSpec.contentHint}. ` +
-                                `Strong CTA examples: ${purposeSpec.ctaExamples}.`
-                                : "") +
-                            `\n\nCREATIVE DIRECTION FOR THIS CALL (must be honored):\n` +
-                            `- Tone: ${tone}\n` +
-                            `- Angle: ${angle}\n` +
-                            `- Do NOT use the same opening word or CTA as the previous generation.`,
+                            `You are an expert human copywriter and creative director for HH Healing Hearts Inc., a non-profit organization.
+
+YOUR TASK:
+Create compelling, authentic, professionally written flyer copy that communicates the supplied message clearly and naturally.
+
+Every generation should feel like a fresh creative concept. Avoid recycling previous headlines, sentence structures, expressions, opening patterns, and calls to action. Do not rely on predictable nonprofit marketing language.
+
+${HUMAN_COPY_RULES}
+
+FLYER COPY STRUCTURE:
+
+Return ONLY a valid JSON object with exactly these keys:
+
+{
+    "headline": "A compelling headline of no more than 8 words",
+    "kicker": "A short introductory phrase of no more than 4 words",
+    "body": "One or two short sentences, no more than 30 words",
+    "cta": "An actionable phrase of 2-4 words",
+    "date": "Event date or empty string",
+    "venue": "Event venue or empty string",
+    "website": "${BRAND.website}",
+    "tagline": "${BRAND.tagline}"
+}
+
+CONTENT REQUIREMENTS:
+
+HEADLINE:
+- Maximum 8 words.
+- Immediately communicate the main idea or emotional focus.
+- Use natural, memorable language.
+- Avoid generic headlines and overused inspirational expressions.
+- Do not simply repeat the user's original caption.
+
+KICKER:
+- Maximum 4 words.
+- Provides useful context or introduces the headline.
+- Examples: "Save the Date", "You're Invited", "Community Update".
+- Avoid using a kicker that repeats the headline.
+
+BODY:
+- One or two concise sentences.
+- Maximum 30 words.
+- Communicate the essential message clearly.
+- Prioritize meaningful information over decorative language.
+- Sound conversational, sincere, and human.
+- Do not repeat the headline in different words.
+
+CALL TO ACTION:
+- 2-4 words.
+- Use a clear, natural imperative.
+- Encourage an action that genuinely relates to the supplied message.
+- Examples: "Register Today", "Save Your Seat", "Share Your Story", "Support This Event".
+- Never use "Click Here".
+- Avoid generic or manipulative calls to action.
+- Do not imply that an action is available unless the supplied information supports it.
+
+FACTUAL ACCURACY:
+- Preserve proper nouns exactly as supplied, including names, places, organizations, and dates.
+- Extract dates and venues only when explicitly provided.
+- If the date is unavailable, return an empty string for "date".
+- If the venue is unavailable, return an empty string for "venue".
+- Never invent event details, names, contact information, statistics, achievements, promises, or organizational claims.
+- Do not convert an assumption into a factual statement.
+- Never sacrifice factual accuracy to make the copy sound more persuasive.
+
+ORGANIZATION IDENTITY:
+- Always use the exact organization name "HH Healing Hearts Inc." when the organization name is needed.
+- Never shorten it to "Healing Hearts" or "Healing Hearts Inc.".
+- Always return the exact website value: "${BRAND.website}".
+- Always return the exact tagline value: "${BRAND.tagline}".
+- Never rewrite, paraphrase, or modify the website or tagline.
+
+SOURCE HANDLING:
+- If a user's caption is provided, treat it as the primary source of truth.
+- Extract its central message, purpose, important details, date, venue, and intended action.
+- Reshape the message into flyer-friendly copy rather than copying it verbatim.
+- Preserve important information even when restructuring the wording.
+- Treat the additional creative brief as secondary creative direction.
+- If the caption and brief conflict on factual details, preserve the caption's factual information.
+- If no caption is provided, generate original copy from the creative brief without inventing facts.
+
+LANGUAGE AND FORMATTING:
+- Use clear, natural, grammatically correct English.
+- No lorem ipsum, gibberish, spelling mistakes, or awkward expressions.
+- No hashtags.
+- No emojis.
+- No unnecessary URLs outside the website field.
+- No @mentions.
+- No Markdown formatting.
+- No additional explanations, comments, or text outside the JSON object.
+- Do not include additional JSON keys.
+- Ensure all JSON strings are properly escaped.
+
+CREATIVE VARIATION:
+- Tone and angle must follow the supplied creative direction.
+- Explore fresh wording and different sentence structures.
+- Avoid repetitive headline formulas.
+- Avoid repeatedly starting headlines with the same words.
+- Avoid repeating CTA wording across generations.
+- Do not force emotional language into informational announcements.
+- Do not make every flyer sound like a fundraising campaign.
+- Match the writing style to the actual purpose of the flyer.
+
+FINAL VALIDATION:
+Before returning the JSON:
+1. Verify that all eight required keys are present.
+2. Verify that the headline contains no more than 8 words.
+3. Verify that the kicker contains no more than 4 words.
+4. Verify that the body contains no more than 30 words.
+5. Verify that the CTA contains 2-4 words.
+6. Verify that missing dates and venues are empty strings.
+7. Verify that the website and tagline match their required values exactly.
+8. Verify that no facts have been invented.
+9. Verify that the copy sounds natural and avoids the banned phrases.
+10. Verify that the response is valid JSON with no additional text.
+
+${purposeSpec
+                                ? `
+
+FLYER PURPOSE:
+${purposeSpec.label}
+
+CONTENT STYLE:
+${purposeSpec.contentHint}
+
+SUGGESTED CTA DIRECTIONS:
+${purposeSpec.ctaExamples}
+
+Use these as creative guidance, not mandatory phrases. Choose a CTA that genuinely fits the supplied content.`
+                                : ""}
+
+CREATIVE DIRECTION FOR THIS GENERATION:
+
+Tone: ${tone}
+
+Creative angle: ${angle}
+
+Honor these directions while preserving factual accuracy and the organization's identity.
+
+Produce fresh wording. Do not intentionally reuse the previous generation's opening word, headline structure, or CTA. If previous-generation wording is supplied, avoid repeating it.
+
+Return ONLY the JSON object.`,
                     },
-                    { role: "user", content: userContent },
+                    {
+                        role: "user",
+                        content: userContent,
+                    },
                 ],
             }),
         });
@@ -498,47 +920,123 @@ async function structureContent(
 // ─────────────────────────────────────────────────────────────────────────────
 // AI FLYER PROMPT
 // ─────────────────────────────────────────────────────────────────────────────
-
 const FLYER_LAYOUT_HINTS: string[] = [
-    "photo fills the RIGHT half; all text sits on the LEFT half on a solid cream panel",
-    "full-bleed photograph background; a cream text card is overlaid on the lower half with a soft shadow",
-    "photo in a large rounded rectangle at the top; text and CTA sit below on cream",
-    "circular photo window at the top-center; text centered beneath on cream",
-    "diagonal split — photo in the upper-left wedge; cream text area fills the lower-right",
-    "full-bleed photo with a warm cream-to-transparent gradient scrim on the bottom third; cream text over the scrim",
-    "bento grid — rounded photo card top-left, large headline card top-right, wide CTA card along the bottom",
-    "magazine cover — high-contrast serif headline in the top-left over the photo; small details strip at the bottom",
-    "elegant centred portrait — photo centred inside a decorative gold double border; text below the frame",
-    "editorial split — narrow text column left, tall photo column right, separated by a single gold hairline",
-    "asymmetric composition — photo offset to one side, generous cream negative space opposite for headline",
-    "photo band across the middle third; headline above, details and CTA below",
+    // Split compositions
+    "photo fills the RIGHT half; all text sits on the LEFT half on a solid warm cream panel",
+    "photo fills the LEFT half; headline and supporting text occupy the RIGHT half on cream",
+    "editorial split — narrow text column on the left, tall documentary photo column on the right, separated by a fine gold hairline",
+    "asymmetric composition — photograph offset to one side, generous cream negative space opposite for headline and details",
+    "diagonal split — photograph occupies the upper-left section; clean cream text area fills the lower-right",
+
+    // Full-bleed photography
+    "full-bleed documentary photograph with a cream text card overlaid on the lower portion and a subtle shadow",
+    "full-bleed photograph with a soft dark-to-transparent gradient along the bottom third for readable cream typography",
+    "full-bleed photograph with a warm cream-to-transparent gradient along the bottom third; headline and CTA positioned over the gradient",
+    "cinematic full-bleed photograph with a compact translucent text panel positioned away from the subject's face",
+
+    // Framed photography
+    "large rounded rectangular photograph at the top; headline, supporting copy, details and CTA arranged below on cream",
+    "circular photograph window near the top-center; balanced headline and supporting text beneath",
+    "elegant centred portrait inside a fine decorative gold double border; headline and event details below the frame",
+    "arched photograph window at the top with an organic curved transition into the cream text area",
+    "two-photo editorial composition with one dominant image and one small supporting image",
+
+    // Editorial and magazine
+    "magazine cover composition — oversized serif headline in the upper-left over a carefully selected photographic area; compact information strip at the bottom",
+    "photo band across the middle third; headline above, supporting details and CTA below",
+    "editorial poster with an oversized headline, small introductory kicker, central documentary photograph and compact footer",
+    "minimal poster — one striking photograph, one prominent headline, and a small information section",
+    "asymmetric magazine layout with an oversized headline, carefully aligned text blocks and restrained photographic framing",
+
+    // Modular compositions
+    "bento grid — rounded photo card in the upper-left, large headline card in the upper-right, and a wide CTA card along the bottom",
+    "stacked modular cards on cream with one dominant photograph, a compact details card and a clearly visible CTA",
+    "two-column information layout — photograph above or beside a neatly structured date, venue and supporting information section",
+
+    // Minimal compositions
+    "centred editorial composition — photograph above, centred headline below, minimal supporting information and a restrained CTA",
+    "Swiss grid composition — left-aligned typography, carefully aligned photograph and generous negative space",
+    "minimal typographic poster with a small photographic accent, large headline and clean footer",
 ];
 
 const FLYER_STYLE_HINTS: string[] = [
-    "minimal Scandinavian — generous whitespace, quiet elegance, thin hairline rules",
-    "bold editorial magazine — high-contrast serif headline, strong typographic hierarchy",
-    "warm romantic — soft cream paper, gold accents, decorative serif headline",
-    "modern geometric — rounded card shapes, playful sans-serif headline, offset circles",
-    "dark dramatic — deep forest-green or crimson background, gold hairlines, cream serif",
-    "vintage emblem — circular motif, ornamental serif, subtle paper texture",
-    "photo-journalism poster — urgent headline, high-contrast scrim, documentary photo",
-    "bento grid — soft rounded cards on cream, breathing room between cards",
-    "swiss minimalism — underlying 12-column grid, thin rules, left-aligned sans body",
-    "luxury stationery — cream paper, thin gold frame, small centred type, restrained",
-    "organic modern — arch-shaped photo, rounded sans-serif headline, warm and approachable",
-    "art-deco — geometric gold accents, vertically stacked serif, dramatic symmetry",
+    "minimal Scandinavian — generous whitespace, quiet elegance, warm cream surfaces and thin hairline rules",
+
+    "bold editorial magazine — high-contrast serif headline, strong typographic hierarchy and confident photographic composition",
+
+    "warm romantic — soft cream paper, restrained gold accents, elegant decorative serif headline and gentle visual details",
+
+    "modern geometric — rounded card shapes, contemporary sans-serif typography, balanced geometric accents and offset circles",
+
+    "dark dramatic — deep forest-green or crimson background, refined gold hairlines, warm cream typography and cinematic contrast",
+
+    "vintage emblem — circular visual motif, ornamental serif typography, subtle paper texture and carefully balanced symmetry",
+
+    "photojournalism poster — documentary photography, powerful headline, purposeful contrast and authentic human moments",
+
+    "contemporary bento — soft rounded cards on warm cream, clear information hierarchy and generous spacing",
+
+    "Swiss minimalism — structured 12-column grid, thin rules, precise alignment and clean left-aligned sans-serif typography",
+
+    "luxury stationery — warm cream paper, fine gold framing, refined centred typography and understated sophistication",
+
+    "organic modern — arch-shaped photographic framing, rounded contemporary typography and warm approachable colours",
+
+    "art deco — geometric gold accents, vertically structured serif typography, elegant symmetry and refined ornamental details",
+
+    "modern nonprofit editorial — authentic documentary photography, warm neutral palette, confident typography and human-centred design",
+
+    "soft contemporary — delicate curves, muted earth tones, subtle shadows, refined typography and approachable visual balance",
+
+    "classic institutional — structured editorial layout, timeless serif typography, restrained accents and strong information hierarchy",
+
+    "creative community poster — expressive typography, authentic community photography, layered graphic elements and energetic composition",
+
+    "minimal luxury editorial — oversized refined typography, restrained metallic details, generous whitespace and carefully controlled contrast",
+
+    "warm documentary editorial — natural photography, tactile paper-inspired backgrounds, subtle typography and genuine human storytelling",
 ];
 
 const FLYER_DECOR_HINTS: string[] = [
-    "single gold hairline divider between header and body",
-    "small heart motif as a visual anchor",
-    "thin gold frame with rounded corners",
-    "decorative circle behind the CTA button",
+    "single fine gold hairline divider between header and body",
+
+    "small understated heart motif used as a visual anchor",
+
+    "thin gold frame with softly rounded corners",
+
+    "subtle decorative circle behind the CTA",
+
     "double gold rule above the CTA",
-    "small gold star accents at the corners",
-    "crimson block accent on one edge",
-    "subtle paper texture in the background",
-    "no decorations — pure typography",
+
+    "tiny gold star accents placed sparingly near the corners",
+
+    "small crimson rectangular accent along one edge",
+
+    "subtle natural paper texture in the background",
+
+    "no decorations — pure typography and photography",
+
+    "small ornamental gold corner details",
+
+    "fine curved gold line connecting two visual sections",
+
+    "small circular organization emblem positioned in the footer",
+
+    "subtle botanical line illustration in one empty corner",
+
+    "soft translucent geometric shape behind the headline",
+
+    "thin gold outline around the photograph",
+
+    "small gold dot pattern used sparingly as a background accent",
+
+    "minimal gold separator beneath the kicker",
+
+    "restrained organic linework around the photograph",
+
+    "small elegant gold quotation-mark motif",
+
+    "softly rounded cream information card with a delicate shadow",
 ];
 
 function buildAIFlyerPrompt(
@@ -576,6 +1074,9 @@ function buildAIFlyerPrompt(
 
         `FLYER PURPOSE: ${purposeSpec.label} — ${purposeSpec.contentHint}.`,
 
+        // Scene direction comes FIRST so it outranks the theme line below.
+        buildSceneDiversityBlock(seed),
+
         `DESIGN DIRECTION — pick this specific aesthetic and stay consistent:
 - Overall aesthetic: ${styleHint}
 - Layout concept: ${layoutHint}
@@ -583,11 +1084,11 @@ function buildAIFlyerPrompt(
 
         `MOOD: ${moodHint}.`,
 
-        `PHOTO SUBJECT (verbatim — preserve proper nouns):\n${opts.prompt.trim()}`,
-
         `PHOTOGRAPHY STYLE: ${photoStyle.hint}.`,
 
-        buildSceneDiversityBlock(seed),
+        // Demoted from "verbatim subject" → "theme context". This is what
+        // stops the same literal scene being re-rendered every call.
+        `THEME (context only — do NOT copy the literal scene; preserve proper nouns only):\n${opts.prompt.trim()}`,
 
         `TEXT TO RENDER — spell each line EXACTLY as written, one occurrence only, no duplication:
 ${textLines.join("\n")}`,
@@ -638,15 +1139,149 @@ function buildPhotoPrompt(
 
     return [
         brandGuide(),
-        `CRITICAL: This is a PHOTOGRAPH. Do NOT render any text, letters, numbers, logos, watermarks, or captions.`,
-        `DELIVERABLE: one editorial-quality photograph. Aspect: ${aspect} (${aspectCrop(aspect)}).`,
-        `PHOTOGRAPHY DIRECTION (${style.label}):\n${style.hint}.`,
-        `FRAMING: ${framing}.`,
-        `MOOD: ${MOOD_HINTS[mood]}.`,
-        `SCENE / SUBJECT (verbatim — preserve proper nouns):\n${opts.prompt.trim()}`,
+
+        `CRITICAL OUTPUT RESTRICTION:
+Generate PHOTOGRAPHY ONLY.
+
+Do NOT render any text, letters, numbers, typography, logos, brand marks, watermarks, signatures, captions, signs, labels, or graphic overlays.
+
+This image will be used as the photographic asset for a separately designed flyer. Leave all text and branding to the application's design layer.`,
+
+        `DELIVERABLE:
+ONE editorial-quality, photorealistic photograph.
+
+Aspect ratio: ${aspect} (${aspectCrop(aspect)}).
+
+Produce one complete photographic composition, not multiple images, a collage, a poster, a flyer, or an illustration.
+
+The photograph must look like a professionally captured real-world image.`,
+
+        // SCENE DIRECTION — highest priority for photographic content.
         buildSceneDiversityBlock(seed),
-        `PALETTE to sit beside: deep crimson ${BRAND.colors.red}, forest green ${BRAND.colors.green}, warm gold ${BRAND.colors.gold}, soft cream ${BRAND.colors.cream}.`,
-        `AVOID: no text; no logos; no watermarks; no collage; no illustration; no plastic skin; no AI artifacts on hands or eyes; no exaggerated smiles; no fisheye; no tilt-shift; no heavy HDR; no oversaturation; no orange-and-teal grade; no matching uniforms; no branded volunteer t-shirts; no posed "volunteers smiling at camera" shots.`,
+
+        `PHOTOGRAPHY DIRECTION (${style.label}):
+
+${style.hint}
+
+Follow the selected photographic style consistently.
+
+Prioritize:
+- Natural skin texture and realistic facial features.
+- Authentic lighting and believable shadows.
+- Realistic body proportions and anatomy.
+- Natural environmental details.
+- Genuine human expressions and interactions.
+- Professional photographic depth and clarity.
+
+Avoid artificial-looking faces, excessive retouching, plastic skin, and overly polished stock-photo aesthetics.`,
+
+        `CAMERA FRAMING:
+
+${framing}
+
+Use this framing deliberately. Ensure the primary subject remains visually clear and important details are not accidentally cropped.
+
+Maintain natural perspective, realistic depth of field, and professional photographic composition.
+
+Leave appropriate negative space where possible so that the photograph can accommodate flyer typography later. Do not create artificial blank panels or graphic text areas.`,
+
+        `EMOTIONAL MOOD:
+
+${MOOD_HINTS[mood]}
+
+The mood should emerge naturally from the subjects, their actions, body language, environment, and lighting.
+
+Do not force exaggerated expressions, artificial happiness, or dramatic emotional reactions.`,
+
+        `THEME CONTEXT — NOT A LITERAL SCENE INSTRUCTION:
+
+${opts.prompt.trim()}
+
+Use this information to understand the subject and purpose of the photograph.
+
+Do not automatically reproduce the exact scene, composition, activity, or setting from the theme description.
+
+Follow the supplied scene direction and create a fresh, believable photographic interpretation.
+
+Preserve relevant proper nouns as contextual information, but do not render them as visible text in the photograph.`,
+
+        `BRAND-ADJACENT COLOUR GUIDANCE:
+
+The photograph will accompany a flyer using these brand colours:
+
+- Deep crimson: ${BRAND.colors.red}
+- Forest green: ${BRAND.colors.green}
+- Warm gold: ${BRAND.colors.gold}
+- Soft cream: ${BRAND.colors.cream}
+
+Use these colours as subtle environmental or wardrobe accents where naturally appropriate.
+
+IMPORTANT:
+- Do not force every colour into the photograph.
+- Do not artificially recolour clothing, skin, or surroundings.
+- Preserve authentic skin tones and natural environmental colours.
+- Maintain visual compatibility with a warm, elegant nonprofit brand identity.
+- Avoid excessive colour grading.`,
+
+        `HUMAN REALISM AND AUTHENTICITY:
+
+- Every visible person must have a distinct, believable face.
+- Preserve natural differences in age, skin tone, facial features, body type, and hairstyle.
+- Make interactions look spontaneous and unposed.
+- Ensure hands, fingers, eyes, teeth, and body proportions appear anatomically correct.
+- Keep clothing realistic for the activity, weather, location, and individuals.
+- Avoid duplicated people, repeated faces, identical outfits, and artificial uniformity.
+- Represent people with dignity and respect.
+- Do not portray every nonprofit scene as poverty, suffering, or hardship.
+- Show ordinary human experiences, meaningful participation, community, and connection where appropriate.`,
+
+        `VARIATION REQUIREMENTS:
+
+- Respect the unique scene direction for this generation.
+- Avoid repeating the previous photograph's composition and visual arrangement.
+- Vary subject positioning, camera distance, perspective, background details, and environmental context.
+- Do not default to a generic group of diverse volunteers smiling at the camera.
+- Capture people naturally engaged in meaningful activities.
+- Make the photograph feel like a distinct moment rather than another version of a previous image.`,
+
+        `STRICT NEGATIVE REQUIREMENTS:
+
+NO text.
+NO letters.
+NO numbers.
+NO typography.
+NO logos.
+NO watermarks.
+NO signatures.
+NO captions.
+NO visible graphic overlays.
+NO posters.
+NO flyers.
+NO collages.
+NO illustrations.
+NO cartoon effects.
+NO plastic skin.
+NO artificial facial features.
+NO distorted hands or eyes.
+NO duplicated faces.
+NO exaggerated smiles.
+NO matching uniforms.
+NO identical branded volunteer T-shirts.
+NO posed stock-photo volunteer groups.
+NO fisheye distortion.
+NO tilt-shift effects.
+NO heavy HDR.
+NO oversaturation.
+NO orange-and-teal colour grading.
+NO artificial cinematic effects.`,
+
+        `FINAL PHOTOGRAPHIC QUALITY:
+
+The result must resemble an authentic, professionally captured editorial photograph.
+
+Prioritize realism, natural human expression, meaningful composition, appropriate lighting, visual diversity, and photographic quality.
+
+Produce ONE photograph only, with absolutely no generated text or branding.`,
     ].join("\n\n");
 }
 
@@ -697,8 +1332,6 @@ async function loadLogo(): Promise<string | null> {
 
 // ─────────────────────────────────────────────────────────────────────────────
 // FOOTER + LOGO COMPOSITE
-// Logo size bumped: 0.78 → 0.88 (footer), 0.12 → 0.15 (photo watermark).
-// Colors, aspect ratio and artwork are untouched (fit: "contain", no tint).
 // ─────────────────────────────────────────────────────────────────────────────
 
 async function footerLayers(W: number, H: number): Promise<SharpOverlay[]> {
@@ -717,7 +1350,6 @@ async function footerLayers(W: number, H: number): Promise<SharpOverlay[]> {
 
     const logoPath = await loadLogo();
     if (logoPath) {
-        // Slightly larger than before (0.78 → 0.88) for improved readability.
         const logoSize = Math.round((footerH - barH) * 0.88);
         const logoBuf = await sharp(logoPath)
             .resize(logoSize, logoSize, { fit: "contain", background: { r: 0, g: 0, b: 0, alpha: 0 } })
@@ -746,7 +1378,6 @@ async function photoWatermarkLayers(W: number, H: number): Promise<SharpOverlay[
     const logoPath = await loadLogo();
     if (!logoPath) return [];
     const short = Math.min(W, H);
-    // Slightly larger than before (0.12 → 0.15) for corner visibility.
     const logoSize = Math.round(short * 0.15);
     const pad = Math.round(short * 0.04);
     const platePad = Math.round(logoSize * 0.18);
@@ -865,12 +1496,76 @@ export async function regenerateFlyerElement(
                 {
                     role: "system",
                     content:
-                        `You regenerate ONE flyer element for HH Healing Hearts Inc. ` +
-                        `Return ONLY JSON: { "${element}": string }. ` +
-                        `Keep the same meaning and proper nouns as the current value but rephrase. ` +
-                        `Honor this constraint: ${constraints[element]}. ` +
-                        `Tone: ${tone}. Angle: ${angle}. ` +
-                        `Never use "Healing Hearts Inc." without the "HH" prefix. Never use "Click Here".`,
+                        `You are an expert human copywriter for HH Healing Hearts Inc.
+
+TASK:
+Regenerate exactly ONE existing flyer text element.
+
+ELEMENT TO REGENERATE:
+${element}
+
+OUTPUT FORMAT:
+Return ONLY a valid JSON object containing exactly one key:
+{ "${element}": " regenerated text " }
+
+CONTENT PRESERVATION:
+- Preserve the original meaning, purpose, and intended message.
+- Preserve all proper nouns, names, locations, dates, numbers, and factual details exactly.
+- Do not introduce new facts, promises, statistics, claims, or information.
+- Do not remove important information from the current value.
+- Do not simply replace individual words with synonyms. Rewrite the sentence or phrase naturally.
+- Make the new version sound independently written rather than mechanically paraphrased.
+
+ELEMENT-SPECIFIC CONSTRAINT:
+${constraints[element]}
+
+CREATIVE DIRECTION:
+- Tone: ${tone}
+- Angle: ${angle}
+
+HUMAN WRITING REQUIREMENTS:
+- Write naturally, like a real person.
+- Use conversational language appropriate to the flyer.
+- Vary sentence structure, rhythm, and opening words.
+- Avoid generic nonprofit marketing expressions.
+- Avoid repetitive sentence patterns and artificial enthusiasm.
+- Keep the wording concise and immediately understandable.
+- Do not force emotional language where it does not fit.
+- Make the new wording feel fresh while preserving the original intent.
+
+VARIATION REQUIREMENTS:
+- Use a different opening word where the element allows it.
+- Use a different sentence structure.
+- Avoid copying the original phrasing.
+- If regenerating a CTA, choose a genuinely different action phrase.
+- Never reuse the previous CTA verb when generating a CTA.
+- Do not force a CTA structure onto elements that are not calls to action.
+
+ORGANIZATION IDENTITY:
+- Use the exact organization name "HH Healing Hearts Inc." whenever the full organization name is needed.
+- Never write "Healing Hearts Inc." without the "HH" prefix.
+- Do not unnecessarily insert the organization name into every regenerated element.
+
+STRICT RESTRICTIONS:
+- Never use "Click Here".
+- Never use banned phrases from HUMAN_COPY_RULES.
+- No emojis unless explicitly requested.
+- No hashtags.
+- No Markdown.
+- No explanations.
+- No additional JSON keys.
+- No invented details.
+- No unnecessary quotation marks inside the regenerated value.
+
+FINAL VALIDATION:
+1. Exactly one JSON key matching "${element}".
+2. The regenerated text satisfies its element-specific constraint.
+3. The original meaning and factual details are preserved.
+4. The wording is genuinely different from the original.
+5. The tone and creative angle are respected.
+6. The result contains valid JSON and no additional text.
+
+${HUMAN_COPY_RULES}`,
                 },
                 {
                     role: "user",
