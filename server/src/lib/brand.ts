@@ -1,8 +1,9 @@
 // server/src/lib/brand.ts
 export const BRAND = {
-    name: "Healing Hearts Inc",
-    shortName: "Healing Hearts",
+    name: "HH Healing Hearts Inc.",
+    shortName: "HH Healing Hearts",
     tagline: "Touching Hearts. Transforming Lives. Restoring Hope.",
+    website: "hhhealinghearts-inc.org",
     colors: {
         red: "#A6192E",
         redDeep: "#8A1424",
@@ -25,6 +26,7 @@ export function brandGuide(): string {
     return [
         `Brand: ${BRAND.name} — a registered non-profit.`,
         `Tagline: "${BRAND.tagline}"`,
+        `Official website: ${BRAND.website} — render as plain text, lowercase, no http:// or underline.`,
         `Strict palette (use ONLY these accents, no other hues):`,
         `  • deep crimson red ${c.red} (primary accent)`,
         `  • forest green ${c.green} (secondary accent)`,
@@ -36,6 +38,7 @@ export function brandGuide(): string {
         `Hard rules: no political symbols, no gore, no stock-photo clichés, no watermarks, ` +
         `no signatures, no gibberish / misspelled text. Real English words only.`,
         `Do NOT draw or recreate any logo — the official logo is composited later.`,
-        `Keep a clean ~6% safe margin on all sides; leave the bottom 8% clear of critical content.`,
+        `Keep a clean ~6% safe margin on all sides. Reserve the bottom 16% of the canvas for the ` +
+        `logo/footer composite — no critical text or CTA may fall inside that zone.`,
     ].join("\n");
 }

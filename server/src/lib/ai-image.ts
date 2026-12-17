@@ -14,7 +14,8 @@ const IMAGE_MODEL = process.env.OPENAI_IMAGE_MODEL || "gpt-image-2.5-flare";
 const TEXT_MODEL = process.env.OPENAI_MODEL || "gpt-4o-mini";
 const BUCKET = process.env.MEDIA_BUCKET || "media";
 
-const FOOTER_FRACTION = 0.15;
+// Bumped from 0.15 → 0.16 to give the larger logo breathing room.
+const FOOTER_FRACTION = 0.16;
 
 export function imageGenEnabled(): boolean {
     return Boolean(OPENAI_API_KEY);
@@ -39,11 +40,39 @@ export type FlyerPurpose =
     | "program"
     | "general";
 
+// ─────────────────────────────────────────────────────────────────────────────
+// PLATFORM PRESETS — Facebook / Instagram post & story dimensions
+// ─────────────────────────────────────────────────────────────────────────────
+
+export type PlatformPreset =
+    | "facebook_post"
+    | "facebook_post_square"
+    | "facebook_story"
+    | "instagram_post"
+    | "instagram_post_portrait"
+    | "instagram_story";
+
+export const PLATFORM_PRESETS: Record<
+    PlatformPreset,
+    {
+        aspectRatio: AspectRatio;
+        size: NonNullable<ImageGenOptions["size"]>;
+        label: string;
+    }
+> = {
+    facebook_post: { aspectRatio: "landscape", size: "1536x1024", label: "Facebook Post (1.91:1)" },
+    facebook_post_square: { aspectRatio: "square", size: "1024x1024", label: "Facebook Post (1:1)" },
+    facebook_story: { aspectRatio: "portrait", size: "1024x1536", label: "Facebook Story (9:16)" },
+    instagram_post: { aspectRatio: "square", size: "1024x1024", label: "Instagram Post (1:1)" },
+    instagram_post_portrait: { aspectRatio: "portrait", size: "1024x1536", label: "Instagram Post (4:5)" },
+    instagram_story: { aspectRatio: "portrait", size: "1024x1536", label: "Instagram Story (9:16)" },
+};
+
 type SharpOverlay = { input: Buffer | string; top?: number; left?: number };
 
 export interface ImageGenOptions {
     prompt: string;
-    caption?: string;                // ✅ user's typed caption — primary source of truth
+    caption?: string;
     kind?: ImageKind;
     style?: string;
     design?: string;
@@ -54,23 +83,36 @@ export interface ImageGenOptions {
     quality?: "low" | "medium" | "high";
     addLogo?: boolean;
     variantSeed?: string;
+    preset?: PlatformPreset; // NEW
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
 // CONTENT MODEL OUTPUT
 // ─────────────────────────────────────────────────────────────────────────────
 
-interface StructuredContent {
+export interface StructuredContent {
     kicker?: string;
     headline: string;
     body?: string;
     cta?: string;
     date?: string;
     venue?: string;
+    website?: string;
+    tagline?: string;
 }
 
+export type FlyerElement =
+    | "headline"
+    | "kicker"
+    | "body"
+    | "cta"
+    | "date"
+    | "venue"
+    | "website"
+    | "tagline";
+
 // ─────────────────────────────────────────────────────────────────────────────
-// PURPOSE PRESETS
+// PURPOSE PRESETS — CTAs upgraded to encourage meaningful engagement
 // ─────────────────────────────────────────────────────────────────────────────
 
 interface PurposeSpec {
@@ -84,43 +126,43 @@ const PURPOSES: Record<FlyerPurpose, PurposeSpec> = {
         label: "Donation / Fundraising",
         contentHint:
             "fundraising appeal; emphasise impact and generosity; sensitive, hopeful tone; include a concrete impact figure if it fits",
-        ctaExamples: "Donate Now · Give Today · Support Our Mission",
+        ctaExamples: "Be Part of the Change · Fuel the Mission · Champion the Cause · Give Hope Today",
     },
     event: {
         label: "Event Announcement",
         contentHint: "specific event with date, time, venue; invite warmly; celebratory or informative tone",
-        ctaExamples: "RSVP Now · Join Us · Register Today · Save Your Seat",
+        ctaExamples: "Reserve Your Place · Join Us · Come Together · Claim Your Seat",
     },
     "community-outreach": {
         label: "Community Outreach",
         contentHint:
             "reach and welcome new communities; inclusive, service-oriented language; name the neighbourhood if available",
-        ctaExamples: "Get Involved · Connect With Us · Visit Us · Partner With Us",
+        ctaExamples: "Connect With Us · Partner With Us · Get Involved · Visit Us",
     },
     awareness: {
         label: "Awareness Campaign",
         contentHint: "raise awareness; stat-driven; urgent but dignified; keep hope in the frame",
-        ctaExamples: "Learn More · Spread the Word · Take Action · Share This",
+        ctaExamples: "Be Part of the Change · Spread the Word · Take Action · Share This",
     },
     volunteer: {
         label: "Volunteer Recruitment",
         contentHint: "recruit volunteers; welcoming, benefit-focused; mention time commitment if relevant",
-        ctaExamples: "Volunteer Today · Join Our Team · Sign Up · Get Started",
+        ctaExamples: "Volunteer With Us · Join Our Team · Make a Difference · Get Started",
     },
     program: {
         label: "Program Overview",
         contentHint: "explain a specific program or service; informative, feature-focused; what it is, who it helps, how to access",
-        ctaExamples: "Explore Program · Learn More · Enroll Today",
+        ctaExamples: "Explore the Program · Learn More · Enroll Today · See How It Works",
     },
     general: {
         label: "General / Other",
         contentHint: "general message; friendly, warm tone; no specific ask required",
-        ctaExamples: "Learn More · Get Involved · Contact Us",
+        ctaExamples: "Be Part of the Change · Learn More · Get Involved · Contact Us",
     },
 };
 
 // ─────────────────────────────────────────────────────────────────────────────
-// CREATIVE VARIANCE POOLS — rotated per call so copy never repeats
+// CREATIVE VARIANCE POOLS
 // ─────────────────────────────────────────────────────────────────────────────
 
 const CREATIVE_ANGLES = [
@@ -186,7 +228,7 @@ const PHOTO_FRAMINGS: string[] = [
 ];
 
 // ─────────────────────────────────────────────────────────────────────────────
-// SCENE DIVERSITY DIMENSIONS — forced variety per generation
+// SCENE DIVERSITY DIMENSIONS
 // ─────────────────────────────────────────────────────────────────────────────
 
 const SCENE_DIMENSIONS = {
@@ -307,7 +349,7 @@ function aspectGuidance(a: AspectRatio): string {
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// SCENE DIVERSITY BLOCK — forced variety, anti-default language
+// SCENE DIVERSITY BLOCK
 // ─────────────────────────────────────────────────────────────────────────────
 
 function buildSceneDiversityBlock(seed: string): string {
@@ -338,9 +380,6 @@ VARIETY MANDATE: These scene details are unique to this generation. Do NOT fall 
 
 // ─────────────────────────────────────────────────────────────────────────────
 // CONTENT STRUCTURING
-// - Extracts/creates fresh flyer copy each call.
-// - Uses the user's caption when provided; otherwise works from the prompt.
-// - Rotates creative angle + tone per seed so no two calls repeat.
 // ─────────────────────────────────────────────────────────────────────────────
 
 async function structureContent(
@@ -354,19 +393,21 @@ async function structureContent(
     const tone = pickFrom(CREATIVE_TONES, seedStr, "tone");
     const purposeSpec = purpose ? PURPOSES[purpose] : undefined;
 
-    // Graceful fallback: prefer the caption, else the prompt — never static.
     if (!OPENAI_API_KEY) {
         const source = caption?.trim() || prompt.trim();
-        return { headline: source.slice(0, 80) };
+        return {
+            headline: source.slice(0, 80),
+            website: BRAND.website,
+            tagline: BRAND.tagline,
+        };
     }
 
-    // Strip markdown noise from the caption so the model doesn't waste tokens.
     const captionClean = caption
         ?.trim()
-        .replace(/#\w+/g, "")           // drop hashtags
-        .replace(/https?:\/\/\S+/g, "") // drop URLs
-        .replace(/@\w+/g, "")           // drop @mentions
-        .replace(/[*_`~]/g, "")         // drop markdown emphasis
+        .replace(/#\w+/g, "")
+        .replace(/https?:\/\/\S+/g, "")
+        .replace(/@\w+/g, "")
+        .replace(/[*_`~]/g, "")
         .replace(/\s+/g, " ")
         .trim();
 
@@ -388,20 +429,23 @@ async function structureContent(
                     {
                         role: "system",
                         content:
-                            `You write flyer copy for a non-profit called Healing Hearts Inc. ` +
+                            `You write flyer copy for a non-profit called HH Healing Hearts Inc. ` +
                             `Every call must produce FRESH, UNIQUE copy — never repeat wording, sentence structure, or CTA phrasing from previous calls. ` +
                             `Treat each request as a new creative brief.\n\n` +
                             `Return ONLY a JSON object with these keys:\n` +
                             `- headline: string, <=8 words, punchy, required\n` +
                             `- kicker: string, <=4 words, e.g. "Join Us" / "You're Invited" / "Save the Date"\n` +
                             `- body: string, 1-2 short sentences, <=30 words\n` +
-                            `- cta: string, 2-4 words, imperative (e.g. "RSVP Now", "Donate Today")\n` +
+                            `- cta: string, 2-4 words, imperative, encourages meaningful engagement (e.g. "Be Part of the Change", "Fuel the Mission") — never "Click Here"\n` +
                             `- date: string (e.g. "Saturday, April 12") or "" if absent\n` +
-                            `- venue: string (e.g. "Riverside Park") or "" if absent\n\n` +
+                            `- venue: string (e.g. "Riverside Park") or "" if absent\n` +
+                            `- website: string — always "${BRAND.website}"\n` +
+                            `- tagline: string — always "${BRAND.tagline}"\n\n` +
                             `Rules:\n` +
                             `- Preserve proper nouns EXACTLY as written (names, places, dates).\n` +
+                            `- Always use the organization name "HH Healing Hearts Inc." — never "Healing Hearts" alone or "Healing Hearts Inc."\n` +
                             `- Real English only. No lorem ipsum, no gibberish, no misspellings.\n` +
-                            `- No hashtags, emojis, URLs, @mentions, or markdown.\n` +
+                            `- No hashtags, emojis, URLs beyond the website field, @mentions, or markdown.\n` +
                             `- If a USER'S CAPTION is provided: extract the core message, headline idea, date, venue, and ask from it. Do not simply copy it.\n` +
                             `- If no caption: write fresh copy from the brief.\n` +
                             `- No extra keys in the response.` +
@@ -423,7 +467,11 @@ async function structureContent(
         const text = data?.choices?.[0]?.message?.content?.trim();
         if (!text) {
             const source = captionClean || prompt.trim();
-            return { headline: source.slice(0, 80) };
+            return {
+                headline: source.slice(0, 80),
+                website: BRAND.website,
+                tagline: BRAND.tagline,
+            };
         }
         const parsed = JSON.parse(text);
         return {
@@ -433,11 +481,17 @@ async function structureContent(
             cta: parsed.cta ? String(parsed.cta).trim().slice(0, 32) : undefined,
             date: parsed.date ? String(parsed.date).trim().slice(0, 60) : undefined,
             venue: parsed.venue ? String(parsed.venue).trim().slice(0, 60) : undefined,
+            website: parsed.website ? String(parsed.website).trim().slice(0, 80) : BRAND.website,
+            tagline: parsed.tagline ? String(parsed.tagline).trim().slice(0, 120) : BRAND.tagline,
         };
     } catch (e) {
         console.warn("[AI-IMAGE] structuring failed, using fallback", e);
         const source = captionClean || prompt.trim();
-        return { headline: source.slice(0, 80) };
+        return {
+            headline: source.slice(0, 80),
+            website: BRAND.website,
+            tagline: BRAND.tagline,
+        };
     }
 }
 
@@ -509,6 +563,8 @@ function buildAIFlyerPrompt(
     if (content.date) textLines.push(`- Date (bold sans-serif, crimson-red): "${content.date}"`);
     if (content.venue) textLines.push(`- Venue (humanist sans-serif, ink-black): "${content.venue}"`);
     if (content.cta) textLines.push(`- CTA button (rounded pill, crimson fill, white bold text): "${content.cta}"`);
+    textLines.push(`- Website (bold sans-serif, crimson-red, lowercase, no underline): "${content.website ?? BRAND.website}"`);
+    textLines.push(`- Tagline (italic serif, ink-black, below the website): "${content.tagline ?? BRAND.tagline}"`);
 
     return [
         brandGuide(),
@@ -536,11 +592,13 @@ function buildAIFlyerPrompt(
         `TEXT TO RENDER — spell each line EXACTLY as written, one occurrence only, no duplication:
 ${textLines.join("\n")}`,
 
-        `TYPOGRAPHY:
+        `TYPOGRAPHY (mobile-first — every line must stay legible at 360px wide):
 - Headline: high-contrast editorial serif (Playfair Display or Canela class), tight tracking, 2–3 lines max.
 - Kicker: all-caps sans-serif (Inter class), letter-spacing +100.
 - Body: humanist sans-serif, 1.4 line-height, comfortable measure.
 - CTA: rounded pill button shape with bold sans-serif inside, one line of text.
+- Website + tagline: bottom-most text lines, centered, generous padding above them.
+- Minimum body text size: 28px on a 1024px canvas — this scales to ~10px at 360px preview and stays readable.
 - Real English words. NO lorem-ipsum, NO gibberish, NO misspellings, NO upside-down text, NO duplicate words, NO placeholder text.`,
 
         `PALETTE (strict — no other hues permitted):
@@ -554,7 +612,10 @@ ${textLines.join("\n")}`,
 - one clear focal point and a single visual hero
 - 6% safe margin on all sides
 - ${aspectGuidance(aspect)}
-- CRITICAL: reserve the BOTTOM 15% of the canvas as pure empty space — flat cream ${BRAND.colors.cream} or the design's background colour only. NO text, NO CTA, NO photo content, NO decoration, NO borders inside this reserved zone. The official logo and brand bar will be composited there later.`,
+- CRITICAL: reserve the BOTTOM 16% of the canvas as a clean zone for the logo/footer composite. ` +
+        `All text (headline, body, CTA, website, tagline) MUST sit ABOVE this zone — i.e. within the top 84% of the canvas. ` +
+        `NO text, NO CTA, NO photo content, NO decoration, NO borders inside the reserved bottom zone. ` +
+        `The website + tagline lines should appear roughly 68–84% down the canvas so they are never clipped by the footer overlay.`,
 
         `AVOID (any of these is a failure):
 no misspelled words, no duplicated text, no upside-down text, no lorem ipsum, no placeholder text, no watermark, no signature, no attempt to draw a logo, no clip art, no stock-photo clichés, no matching uniforms or branded t-shirts, no posed "smiling at camera" volunteers, no cheap gradients, no neon, no black backgrounds, no fisheye, no tilt-shift, no heavy HDR, no oversaturation, no orange-and-teal grade.`,
@@ -613,7 +674,7 @@ async function callOpenAI(body: Record<string, unknown>): Promise<Buffer> {
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// LOGO LOOKUP
+// LOGO LOOKUP (unchanged — approved logo must be preserved as-is)
 // ─────────────────────────────────────────────────────────────────────────────
 
 async function loadLogo(): Promise<string | null> {
@@ -636,6 +697,8 @@ async function loadLogo(): Promise<string | null> {
 
 // ─────────────────────────────────────────────────────────────────────────────
 // FOOTER + LOGO COMPOSITE
+// Logo size bumped: 0.78 → 0.88 (footer), 0.12 → 0.15 (photo watermark).
+// Colors, aspect ratio and artwork are untouched (fit: "contain", no tint).
 // ─────────────────────────────────────────────────────────────────────────────
 
 async function footerLayers(W: number, H: number): Promise<SharpOverlay[]> {
@@ -654,7 +717,8 @@ async function footerLayers(W: number, H: number): Promise<SharpOverlay[]> {
 
     const logoPath = await loadLogo();
     if (logoPath) {
-        const logoSize = Math.round((footerH - barH) * 0.78);
+        // Slightly larger than before (0.78 → 0.88) for improved readability.
+        const logoSize = Math.round((footerH - barH) * 0.88);
         const logoBuf = await sharp(logoPath)
             .resize(logoSize, logoSize, { fit: "contain", background: { r: 0, g: 0, b: 0, alpha: 0 } })
             .toBuffer();
@@ -682,7 +746,8 @@ async function photoWatermarkLayers(W: number, H: number): Promise<SharpOverlay[
     const logoPath = await loadLogo();
     if (!logoPath) return [];
     const short = Math.min(W, H);
-    const logoSize = Math.round(short * 0.12);
+    // Slightly larger than before (0.12 → 0.15) for corner visibility.
+    const logoSize = Math.round(short * 0.15);
     const pad = Math.round(short * 0.04);
     const platePad = Math.round(logoSize * 0.18);
     const plateSize = logoSize + platePad * 2;
@@ -708,8 +773,12 @@ export async function generateImageAndStore(opts: ImageGenOptions): Promise<stri
     if (!OPENAI_API_KEY) throw new Error("Image generation not configured (OPENAI_API_KEY missing)");
 
     const kind: ImageKind = opts.kind ?? "flyer";
-    const aspect: AspectRatio = opts.aspectRatio ?? (kind === "flyer" ? "portrait" : "square");
-    const size = opts.size ?? sizeFor(aspect);
+    const preset = opts.preset ? PLATFORM_PRESETS[opts.preset] : undefined;
+    const aspect: AspectRatio =
+        opts.aspectRatio ??
+        preset?.aspectRatio ??
+        (kind === "flyer" ? "portrait" : "square");
+    const size = opts.size ?? preset?.size ?? sizeFor(aspect);
     const quality = opts.quality ?? (kind === "flyer" ? "high" : "medium");
     const addLogo = opts.addLogo !== false;
     const seed = resolveSeed(opts);
@@ -717,7 +786,6 @@ export async function generateImageAndStore(opts: ImageGenOptions): Promise<stri
     let prompt: string;
     if (kind === "flyer") {
         const purpose: FlyerPurpose = opts.purpose ?? "general";
-        // ✅ Pass caption + seed so copy is fresh and caption-aware every call
         const structured = await structureContent(opts.prompt, purpose, opts.caption, seed);
         prompt = buildAIFlyerPrompt(opts, structured, purpose, aspect, seed);
     } else {
@@ -754,4 +822,122 @@ export async function generateImageAndStore(opts: ImageGenOptions): Promise<stri
 
     const { data: pub } = await supabaseAdmin.storage.from(BUCKET).getPublicUrl(key);
     return pub.publicUrl;
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// REGENERATE A SINGLE COPY ELEMENT (no full image re-roll)
+// ─────────────────────────────────────────────────────────────────────────────
+
+export async function regenerateFlyerElement(
+    element: FlyerElement,
+    current: StructuredContent,
+    seed: string,
+): Promise<string> {
+    const angle = pickFrom(CREATIVE_ANGLES, seed, `regen:${element}`);
+    const tone = pickFrom(CREATIVE_TONES, seed, `regen:${element}`);
+
+    // Deterministic fallback when AI is off — never mutate silently.
+    if (!OPENAI_API_KEY) {
+        return String((current as any)[element] ?? "");
+    }
+
+    const constraints: Record<FlyerElement, string> = {
+        headline: "<= 8 words, punchy, no period at the end",
+        kicker: "<= 4 words, ALL CAPS style",
+        body: "1–2 short sentences, <= 30 words",
+        cta: "2–4 words, imperative, encourages meaningful engagement (never 'Click Here')",
+        date: "e.g. 'Saturday, April 12' or empty string",
+        venue: "e.g. 'Riverside Park' or empty string",
+        website: `exactly "${BRAND.website}"`,
+        tagline: `exactly "${BRAND.tagline}"`,
+    };
+
+    const res = await fetch(`${OPENAI_BASE}/chat/completions`, {
+        method: "POST",
+        headers: { "content-type": "application/json", authorization: `Bearer ${OPENAI_API_KEY}` },
+        body: JSON.stringify({
+            model: TEXT_MODEL,
+            temperature: 0.95,
+            presence_penalty: 0.6,
+            frequency_penalty: 0.4,
+            response_format: { type: "json_object" },
+            messages: [
+                {
+                    role: "system",
+                    content:
+                        `You regenerate ONE flyer element for HH Healing Hearts Inc. ` +
+                        `Return ONLY JSON: { "${element}": string }. ` +
+                        `Keep the same meaning and proper nouns as the current value but rephrase. ` +
+                        `Honor this constraint: ${constraints[element]}. ` +
+                        `Tone: ${tone}. Angle: ${angle}. ` +
+                        `Never use "Healing Hearts Inc." without the "HH" prefix. Never use "Click Here".`,
+                },
+                {
+                    role: "user",
+                    content: `Current element value: ${JSON.stringify((current as any)[element] ?? "")}\nFull context: ${JSON.stringify(current)}`,
+                },
+            ],
+        }),
+    });
+
+    const data: any = await res.json().catch(() => ({}));
+    const text = data?.choices?.[0]?.message?.content?.trim();
+    if (!text) throw new Error("Element regeneration returned empty response");
+    const parsed = JSON.parse(text);
+    return String(parsed[element] ?? "").trim();
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// BRAND IDENTITY VERIFICATION
+// ─────────────────────────────────────────────────────────────────────────────
+
+export interface BrandVerifyResult {
+    ok: boolean;
+    issues: string[];
+    checked: {
+        name: boolean;
+        tagline: boolean;
+        website: boolean;
+        forbidden: boolean;
+    };
+}
+
+const FORBIDDEN_STRINGS = [
+    "lorem ipsum",
+    "click here",
+    "http://",
+    "https://",
+    "Healing Hearts Inc.", // bare form without "HH" — matched separately
+];
+
+export function verifyBrandCopy(input: { text: string }): BrandVerifyResult {
+    const t = input.text || "";
+    const issues: string[] = [];
+
+    const stripped = t.replace(/HH Healing Hearts Inc\.?/g, "");
+
+    const hasName = /HH Healing Hearts Inc\.?/.test(t);
+    const hasOldName = /\bHealing Hearts Inc\b/.test(stripped);
+    const hasTagline = t.includes(BRAND.tagline);
+    const hasWebsite = t.includes(BRAND.website);
+    const hasForbidden = FORBIDDEN_STRINGS
+        .filter((s) => s !== "Healing Hearts Inc.")
+        .some((s) => t.toLowerCase().includes(s.toLowerCase()));
+
+    if (!hasName) issues.push("Missing official name: HH Healing Hearts Inc.");
+    if (hasOldName) issues.push("Uses old name 'Healing Hearts Inc' — replace with 'HH Healing Hearts Inc.'");
+    if (!hasTagline) issues.push(`Missing official tagline: "${BRAND.tagline}"`);
+    if (!hasWebsite) issues.push(`Missing official website: ${BRAND.website}`);
+    if (hasForbidden) issues.push("Contains forbidden wording (lorem ipsum / click here / URL scheme).");
+
+    return {
+        ok: issues.length === 0,
+        issues,
+        checked: {
+            name: hasName && !hasOldName,
+            tagline: hasTagline,
+            website: hasWebsite,
+            forbidden: !hasForbidden,
+        },
+    };
 }

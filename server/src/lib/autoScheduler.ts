@@ -1,6 +1,7 @@
 import { supabaseAdmin } from "./supabase.js";
 import { aiEnabled, draftPost } from "./ai.js";
 import { generateImageAndStore, imageGenEnabled } from "./ai-image.js";
+import type { FlyerPurpose, ImageMood } from "./ai-image.js";
 import { getUpcomingPostSlots } from "./contentCalendar.js";
 
 let timer: NodeJS.Timeout | null = null;
@@ -13,7 +14,42 @@ export function getSchedulerStatus() {
 }
 
 // ---------------------------------------------------------------------------
-// PUBLISH DUE POSTS
+// PROGRAM-AREA → FLYER-PURPOSE MAPPING
+// Keeps the flyer copy style on-brand for each core program.
+// ---------------------------------------------------------------------------
+
+function purposeForArea(programArea: string): FlyerPurpose {
+    switch (programArea) {
+        case "Maternal Health Services":
+            return "awareness";
+        case "Child Nutrition and Education":
+            return "program";
+        case "Community Advocacy and Campaigns":
+            return "community-outreach";
+        case "Women Empowerment":
+            return "awareness";
+        default:
+            return "general";
+    }
+}
+
+// ---------------------------------------------------------------------------
+// THEME → MOOD MAPPING
+// Small keyword heuristic so the visual tone matches the month's message.
+// ---------------------------------------------------------------------------
+
+function moodForTheme(theme: string): ImageMood {
+    const t = theme.toLowerCase();
+    if (/(celebrat|gratitude|grateful|joy|appreciat)/.test(t)) return "celebratory";
+    if (/(hope|new year|fresh|forward)/.test(t)) return "hopeful";
+    if (/(remember|reflect|quiet|mental health|self-care)/.test(t)) return "contemplative";
+    if (/(urgent|campaign|advoca|drive|action|awareness)/.test(t)) return "urgent";
+    if (/(dignif|respect|honor|legacy)/.test(t)) return "dignified";
+    return "warm";
+}
+
+// ---------------------------------------------------------------------------
+// PUBLISH DUE POSTS (unchanged)
 // ---------------------------------------------------------------------------
 
 export async function publishDuePosts(): Promise<{
@@ -42,7 +78,7 @@ export async function publishDuePosts(): Promise<{
         await supabaseAdmin.from("posts").update({ status: "publishing" }).eq("id", post.id);
         try {
             for (const platform of post.platforms as string[]) {
-                if (platform === "facebook") await publishToFacebook(post.content);
+                if (platform === "facebook") await publishToFacebook(post.content, post.media_url);
                 if (platform === "instagram") await publishToInstagram(post.content, post.media_url);
             }
             await supabaseAdmin.from("posts").update({
@@ -70,6 +106,8 @@ export async function publishDuePosts(): Promise<{
 
 // ---------------------------------------------------------------------------
 // PLAN UPCOMING POSTS FROM THE CALENDAR
+// Now generates a branded FLYER (not a photo) for every slot, with
+// caption-consistent copy, purpose + mood tuned to program area + theme.
 // ---------------------------------------------------------------------------
 
 export async function planUpcomingPosts(
@@ -87,6 +125,7 @@ export async function planUpcomingPosts(
             .eq("scheduled_for", iso).maybeSingle();
         if (existing) continue;
 
+        // 1️⃣  Compose the social copy first — this becomes the flyer caption.
         let content: string;
         if (aiEnabled()) {
             try {
@@ -104,23 +143,31 @@ export async function planUpcomingPosts(
                 `${slot.hashtags.join(" ")}`;
         }
 
+        // 2️⃣  Generate a branded flyer. The flyer pipeline strips hashtags /
+        //     emojis / URLs from the caption and reshapes it into headline,
+        //     body, CTA — so the image and the post copy are guaranteed to
+        //     say the same thing.
         let mediaUrl: string | null = null;
         if (imageGenEnabled()) {
             try {
                 mediaUrl = await generateImageAndStore({
-                    prompt: `${slot.programArea} — ${slot.theme}. Community nonprofit outreach.`,
-                    style:
-                        "professional marketing flyer background, warm hopeful, " +
-                        "vibrant colors, no text, no logos, blank space at top",
-                    size: "1024x1024",
+                    kind: "flyer",
+                    prompt:
+                        `A warm, human-centred scene representing ${slot.programArea}: ` +
+                        `${slot.theme}. Real people, real places, natural light.`,
+                    caption: content,
+                    purpose: purposeForArea(slot.programArea),
+                    mood: moodForTheme(slot.theme),
+                    aspectRatio: "square",      // 1:1 — works in FB + IG feed
                     quality: "medium",
-                    addLogo: true,
+                    addLogo: true,              // composites the gold/crimson/green footer bar
                 });
             } catch (e: any) {
                 errors.push(`Image gen failed for ${iso}: ${e.message}`);
             }
         }
 
+        // 3️⃣  Instagram requires media; Facebook can post text-only.
         const platforms: Array<"facebook" | "instagram"> = mediaUrl
             ? ["facebook", "instagram"]
             : ["facebook"];
@@ -132,7 +179,12 @@ export async function planUpcomingPosts(
             status: "scheduled",
             scheduled_for: iso,
             published_at: null,
-            external_ids: { program_area: slot.programArea, source: "ai_scheduler" },
+            external_ids: {
+                program_area: slot.programArea,
+                source: "ai_scheduler",
+                flyer_purpose: purposeForArea(slot.programArea),
+                flyer_mood: moodForTheme(slot.theme),
+            },
             publish_error: null,
         });
 
@@ -144,7 +196,7 @@ export async function planUpcomingPosts(
 }
 
 // ---------------------------------------------------------------------------
-// TICK
+// TICK (unchanged)
 // ---------------------------------------------------------------------------
 
 export async function runSchedulerTick(daysAhead = 7) {
@@ -178,7 +230,6 @@ export async function runSchedulerTick(daysAhead = 7) {
 
 export function startAutoScheduler() {
     if (timer) return { running: true };
-    // Run hourly; also run immediately on first start
     timer = setInterval(() => {
         runSchedulerTick().catch((e) => { lastError = e?.message || String(e); });
     }, 60 * 60 * 1000);

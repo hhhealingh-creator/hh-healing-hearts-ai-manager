@@ -1,8 +1,10 @@
+
 import { Router } from "express";
 import { supabaseAdmin } from "../lib/supabase.js";
-import { aiEnabled, analyticsInsight, draftPost } from "../lib/ai.js";
+import { aiEnabled, analyticsInsight, draftPost, draftReply } from "../lib/ai.js";
 import { classifyComment, shouldEscalate } from "../lib/classify.js";
 import { logActivity, requireAuth, requireRole } from "../middleware/auth.js";
+
 import {
     publishDuePosts,
     runSchedulerTick,
@@ -10,6 +12,7 @@ import {
     stopAutoScheduler,
     getSchedulerStatus,
 } from "../lib/autoScheduler.js";
+
 import {
     getMonthlyTheme,
     getUpcomingPostSlots,
@@ -20,48 +23,123 @@ import {
 export const agentsRouter = Router();
 
 // ---------------------------------------------------------------------------
+// HELPERS
+// ---------------------------------------------------------------------------
+
+function isSensitiveStoredCategory(category: unknown): boolean {
+    const value = String(category ?? "").toLowerCase();
+
+    return /crisis|medical|health|complaint|donat|fundrais|beneficiar|client|case/.test(
+        value
+    );
+}
+
+// ---------------------------------------------------------------------------
 // AGENTS CRUD
 // ---------------------------------------------------------------------------
 
-agentsRouter.get("/", requireAuth, async (_req, res) => {
-    const { data, error } = await supabaseAdmin
-        .from("agents")
-        .select("*")
-        .order("id");
-    if (error) return res.status(500).json({ error: error.message });
-    return res.json(data);
-});
+// Only Admins can view agent configuration.
+agentsRouter.get(
+    "/",
+    requireAuth,
+    requireRole("admin"),
+    async (_req, res) => {
+        try {
+            const { data, error } = await supabaseAdmin
+                .from("agents")
+                .select("*")
+                .order("id");
 
+            if (error) {
+                return res.status(500).json({ error: error.message });
+            }
+
+            return res.json(data ?? []);
+        } catch {
+            return res.status(500).json({
+                error: "Unable to load agents.",
+            });
+        }
+    }
+);
+
+// Only Admins can update agent configuration.
 agentsRouter.patch(
     "/:id",
     requireAuth,
     requireRole("admin"),
     async (req, res) => {
-        const allowed = ["enabled", "mode"] as const;
-        const patch: Record<string, unknown> = {};
-        for (const k of allowed) if (k in req.body) patch[k] = req.body[k];
+        try {
+            const allowed = ["enabled", "mode"] as const;
+            const patch: Record<string, unknown> = {};
 
-        if (Object.keys(patch).length === 0) {
-            return res.status(400).json({ error: "No updatable fields provided." });
+            if (!req.body || typeof req.body !== "object" || Array.isArray(req.body)) {
+                return res.status(400).json({
+                    error: "Invalid update information.",
+                });
+            }
+
+            for (const key of allowed) {
+                if (key in req.body) {
+                    patch[key] = req.body[key];
+                }
+            }
+
+            if (Object.keys(patch).length === 0) {
+                return res.status(400).json({
+                    error: "No updatable fields provided.",
+                });
+            }
+
+            if (
+                "enabled" in patch &&
+                typeof patch.enabled !== "boolean"
+            ) {
+                return res.status(400).json({
+                    error: "Agent enabled must be true or false.",
+                });
+            }
+
+            if (
+                "mode" in patch &&
+                patch.mode !== "auto" &&
+                patch.mode !== "human_review"
+            ) {
+                return res.status(400).json({
+                    error: "Invalid agent operating mode.",
+                });
+            }
+
+            const { data, error } = await supabaseAdmin
+                .from("agents")
+                .update(patch)
+                .eq("id", req.params.id)
+                .select()
+                .maybeSingle();
+
+            if (error) {
+                return res.status(500).json({ error: error.message });
+            }
+
+            if (!data) {
+                return res.status(404).json({
+                    error: "Agent not found.",
+                });
+            }
+
+            await logActivity(
+                req.user!.display_name || "Admin",
+                req.user!.role,
+                `Updated ${req.params.id} agent`,
+                "agents"
+            );
+
+            return res.json(data);
+        } catch {
+            return res.status(500).json({
+                error: "Unable to update agent.",
+            });
         }
-
-        const { data, error } = await supabaseAdmin
-            .from("agents")
-            .update(patch)
-            .eq("id", req.params.id)
-            .select()
-            .maybeSingle();
-
-        if (error) return res.status(500).json({ error: error.message });
-        if (!data) return res.status(404).json({ error: "Agent not found." });
-
-        await logActivity(
-            req.user!.display_name || "user",
-            req.user!.role,
-            `Updated ${req.params.id} agent`,
-            "agents"
-        );
-        return res.json(data);
     }
 );
 
@@ -69,63 +147,78 @@ agentsRouter.patch(
 // CONTENT CALENDAR
 // ---------------------------------------------------------------------------
 
-agentsRouter.get("/calendar/current", requireAuth, async (_req, res) => {
-    try {
-        const theme = getMonthlyTheme();
-        const upcomingSlots = getUpcomingPostSlots(14);
+// Admins and Editors can view the calendar.
+agentsRouter.get(
+    "/calendar/current",
+    requireAuth,
+    requireRole("admin", "editor"),
+    async (_req, res) => {
+        try {
+            const theme = getMonthlyTheme();
+            const upcomingSlots = getUpcomingPostSlots(14);
 
-        const { data: scheduledPosts, error } = await supabaseAdmin
-            .from("posts")
-            .select(
-                "id, content, scheduled_for, status, platforms, media_url, external_ids"
-            )
-            .eq("status", "scheduled")
-            .gte("scheduled_for", new Date().toISOString())
-            .order("scheduled_for")
-            .limit(20);
+            const { data: scheduledPosts, error } = await supabaseAdmin
+                .from("posts")
+                .select(
+                    "id, content, scheduled_for, status, platforms, media_url, external_ids"
+                )
+                .eq("status", "scheduled")
+                .gte("scheduled_for", new Date().toISOString())
+                .order("scheduled_for")
+                .limit(20);
 
-        if (error) return res.status(500).json({ error: error.message });
+            if (error) {
+                return res.status(500).json({
+                    error: error.message,
+                });
+            }
 
-        return res.json({
-            theme,
-            upcomingSlots,
-            scheduledPosts: scheduledPosts ?? [],
-            programAreas: CORE_PROGRAM_AREAS,
-            allMonths: MONTHLY_THEMES.map((m) => ({
-                monthName: m.monthName,
-                programArea: m.programArea,
-            })),
-        });
-    } catch (e: any) {
-        return res
-            .status(500)
-            .json({ error: e.message || "Failed to load calendar." });
+            return res.json({
+                theme,
+                upcomingSlots,
+                scheduledPosts: scheduledPosts ?? [],
+                programAreas: CORE_PROGRAM_AREAS,
+                allMonths: MONTHLY_THEMES.map((month) => ({
+                    monthName: month.monthName,
+                    programArea: month.programArea,
+                })),
+            });
+        } catch (e: any) {
+            return res.status(500).json({
+                error: e.message || "Failed to load calendar.",
+            });
+        }
     }
-});
+);
 
+// Generating a calendar plan can trigger publishing.
+// Therefore, this action is Admin-only.
 agentsRouter.post(
     "/calendar/plan",
     requireAuth,
-    requireRole("admin", "editor"),
+    requireRole("admin"),
     async (req, res) => {
         const raw = Number(req.body?.daysAhead ?? 7);
+
         const daysAhead = Number.isFinite(raw)
             ? Math.max(1, Math.min(30, Math.floor(raw)))
             : 7;
 
         try {
             const result = await runSchedulerTick(daysAhead);
+
             await logActivity(
-                req.user!.display_name || "user",
+                req.user!.display_name || "Admin",
                 req.user!.role,
                 `Generated content plan (${result.planned} scheduled, ${result.published} published)`,
                 "agents"
             );
+
             return res.json(result);
         } catch (e: any) {
-            return res
-                .status(500)
-                .json({ error: e.message || "Failed to generate plan." });
+            return res.status(500).json({
+                error: e.message || "Failed to generate plan.",
+            });
         }
     }
 );
@@ -134,10 +227,17 @@ agentsRouter.post(
 // SCHEDULER CONTROLS
 // ---------------------------------------------------------------------------
 
-agentsRouter.get("/scheduler/status", requireAuth, (_req, res) => {
-    return res.json(getSchedulerStatus());
-});
+// Scheduler status is Admin-only.
+agentsRouter.get(
+    "/scheduler/status",
+    requireAuth,
+    requireRole("admin"),
+    (_req, res) => {
+        return res.json(getSchedulerStatus());
+    }
+);
 
+// Only Admins can start the scheduler.
 agentsRouter.post(
     "/scheduler/start",
     requireAuth,
@@ -145,19 +245,24 @@ agentsRouter.post(
     async (req, res) => {
         try {
             const state = startAutoScheduler();
+
             await logActivity(
-                req.user!.display_name || "user",
+                req.user!.display_name || "Admin",
                 req.user!.role,
                 "Started auto-scheduler",
                 "agents"
             );
+
             return res.json(state);
         } catch (e: any) {
-            return res.status(500).json({ error: e.message });
+            return res.status(500).json({
+                error: e.message || "Unable to start scheduler.",
+            });
         }
     }
 );
 
+// Only Admins can stop the scheduler.
 agentsRouter.post(
     "/scheduler/stop",
     requireAuth,
@@ -165,15 +270,19 @@ agentsRouter.post(
     async (req, res) => {
         try {
             const state = stopAutoScheduler();
+
             await logActivity(
-                req.user!.display_name || "user",
+                req.user!.display_name || "Admin",
                 req.user!.role,
                 "Stopped auto-scheduler",
                 "agents"
             );
+
             return res.json(state);
         } catch (e: any) {
-            return res.status(500).json({ error: e.message });
+            return res.status(500).json({
+                error: e.message || "Unable to stop scheduler.",
+            });
         }
     }
 );
@@ -182,13 +291,20 @@ agentsRouter.post(
 // CONTENT CREATOR AGENT
 // ---------------------------------------------------------------------------
 
+// Admins and Editors can generate content drafts.
+// Draft generation does not publish anything.
 agentsRouter.post(
     "/content/draft",
     requireAuth,
     requireRole("admin", "editor"),
     async (req, res) => {
         const { theme, tone } = req.body || {};
-        if (!theme) return res.status(400).json({ error: "theme required" });
+
+        if (!theme || typeof theme !== "string" || !theme.trim()) {
+            return res.status(400).json({
+                error: "A valid content theme is required.",
+            });
+        }
 
         if (!aiEnabled()) {
             return res.json({
@@ -198,10 +314,17 @@ agentsRouter.post(
         }
 
         try {
-            const content = await draftPost(theme, tone);
-            return res.json({ content });
+            const content = await draftPost(theme.trim(), tone);
+
+            return res.json({
+                content,
+                status: "draft",
+                automatically_published: false,
+            });
         } catch (e: any) {
-            return res.status(502).json({ error: e.message });
+            return res.status(502).json({
+                error: e.message || "Content generation failed.",
+            });
         }
     }
 );
@@ -210,30 +333,42 @@ agentsRouter.post(
 // PUBLISHING AGENT
 // ---------------------------------------------------------------------------
 
+// Manual publishing is Admin-only.
+// Automatic scheduled publishing remains handled by autoScheduler.ts.
 agentsRouter.post(
     "/publishing/run",
     requireAuth,
-    requireRole("admin", "editor"),
+    requireRole("admin"),
     async (req, res) => {
         try {
             const result = await publishDuePosts();
+
             await logActivity(
-                req.user!.display_name || "user",
+                req.user!.display_name || "Admin",
                 req.user!.role,
                 "Ran publishing agent",
                 "agents"
             );
+
             return res.json(result);
         } catch (e: any) {
             const msg = String(e?.message || "");
-            // Map domain-specific errors to meaningful statuses
-            if (/emergency stop/i.test(msg))
+
+            if (/emergency stop/i.test(msg)) {
                 return res.status(423).json({ error: msg });
-            if (/auto-publish is off/i.test(msg))
+            }
+
+            if (/auto-publish is off/i.test(msg)) {
                 return res.status(409).json({ error: msg });
-            if (/agent disabled/i.test(msg))
+            }
+
+            if (/agent disabled/i.test(msg)) {
                 return res.status(409).json({ error: msg });
-            return res.status(500).json({ error: msg || "Publishing failed." });
+            }
+
+            return res.status(500).json({
+                error: msg || "Publishing failed.",
+            });
         }
     }
 );
@@ -242,78 +377,157 @@ agentsRouter.post(
 // ENGAGEMENT AGENT
 // ---------------------------------------------------------------------------
 
+// Manual engagement runs are Admin-only.
+// Sensitive comments must never receive automatic replies.
 agentsRouter.post(
     "/engagement/run",
     requireAuth,
-    requireRole("admin", "editor"),
+    requireRole("admin"),
     async (req, res) => {
         try {
-            const { data: settings } = await supabaseAdmin
-                .from("settings")
-                .select("*")
-                .eq("id", 1)
-                .single();
+            const { data: settings, error: settingsError } =
+                await supabaseAdmin
+                    .from("settings")
+                    .select("*")
+                    .eq("id", 1)
+                    .single();
+
+            if (settingsError) {
+                return res.status(500).json({
+                    error: settingsError.message,
+                });
+            }
 
             if (!settings?.auto_reply) {
-                return res.status(409).json({ error: "Auto-reply is OFF." });
+                return res.status(409).json({
+                    error: "Auto-reply is OFF.",
+                });
             }
 
-            const { data: comments, error: fetchErr } = await supabaseAdmin
-                .from("comments")
-                .select("*")
-                .eq("status", "new");
+            const { data: engagementAgent, error: agentError } =
+                await supabaseAdmin
+                    .from("agents")
+                    .select("enabled")
+                    .eq("id", "engagement")
+                    .maybeSingle();
+
+            if (agentError) {
+                return res.status(500).json({
+                    error: agentError.message,
+                });
+            }
+
+            if (!engagementAgent?.enabled) {
+                return res.status(409).json({
+                    error: "Engagement agent is disabled.",
+                });
+            }
+
+            const { data: comments, error: fetchErr } =
+                await supabaseAdmin
+                    .from("comments")
+                    .select("*")
+                    .eq("status", "new");
 
             if (fetchErr) {
-                return res.status(500).json({ error: fetchErr.message });
+                return res.status(500).json({
+                    error: fetchErr.message,
+                });
             }
 
-            const results: Array<{ id: string; action: string }> = [];
+            const results: Array<{
+                id: string;
+                action: string;
+            }> = [];
 
-            for (const c of comments ?? []) {
-                const category = classifyComment(c.message);
+            for (const comment of comments ?? []) {
+                const category = classifyComment(comment.message || "");
+
+                const sensitive =
+                    shouldEscalate(category) ||
+                    isSensitiveStoredCategory(comment.category);
+
                 const escalate =
-                    shouldEscalate(category) || settings.emergency_stop;
+                    sensitive || settings.emergency_stop === true;
 
+                // Sensitive comments are escalated, never auto-replied to.
                 if (escalate) {
-                    await supabaseAdmin
+                    const { error: updateError } = await supabaseAdmin
                         .from("comments")
                         .update({
                             status: "escalated",
                             category,
                             assigned_to: "Alex Admin",
+                            reply: null,
                         })
-                        .eq("id", c.id);
-                    results.push({ id: c.id, action: "escalated" });
+                        .eq("id", comment.id);
+
+                    if (updateError) {
+                        results.push({
+                            id: comment.id,
+                            action: "skipped",
+                        });
+                        continue;
+                    }
+
+                    results.push({
+                        id: comment.id,
+                        action: "escalated",
+                    });
+
                     continue;
                 }
 
+                // Only routine comments can reach this section.
                 try {
-                    const { draftReply } = await import("../lib/ai.js");
                     const reply = aiEnabled()
-                        ? await draftReply(c.message, category)
+                        ? await draftReply(comment.message, category)
                         : "Thank you so much! 💛";
 
-                    await supabaseAdmin
+                    const { error: updateError } = await supabaseAdmin
                         .from("comments")
-                        .update({ status: "auto_replied", category, reply })
-                        .eq("id", c.id);
-                    results.push({ id: c.id, action: "auto_replied" });
+                        .update({
+                            status: "auto_replied",
+                            category,
+                            reply,
+                        })
+                        .eq("id", comment.id);
+
+                    if (updateError) {
+                        results.push({
+                            id: comment.id,
+                            action: "skipped",
+                        });
+                        continue;
+                    }
+
+                    results.push({
+                        id: comment.id,
+                        action: "auto_replied",
+                    });
                 } catch {
-                    results.push({ id: c.id, action: "skipped" });
+                    results.push({
+                        id: comment.id,
+                        action: "skipped",
+                    });
                 }
             }
 
             await logActivity(
-                req.user!.display_name || "user",
+                req.user!.display_name || "Admin",
                 req.user!.role,
                 "Ran engagement agent",
                 "agents"
             );
-            return res.json({ processed: results.length, results });
+
+            return res.json({
+                processed: results.length,
+                results,
+            });
         } catch (e: any) {
-            return res
-                .status(500)
-                .json({ error: e.message || "Engagement run failed." });
+            return res.status(500).json({
+                error: e.message || "Engagement run failed.",
+            });
         }
     }
 );
@@ -322,18 +536,34 @@ agentsRouter.post(
 // ANALYTICS AGENT
 // ---------------------------------------------------------------------------
 
+// Admins and Editors can generate read-only analytics insights.
 agentsRouter.post(
     "/analytics/insight",
     requireAuth,
     requireRole("admin", "editor"),
-    async (req, res) => {
+    async (_req, res) => {
         try {
-            const { data: posts } = await supabaseAdmin
-                .from("posts")
-                .select("metrics, platforms, status");
-            const { data: accounts } = await supabaseAdmin
-                .from("accounts")
-                .select("platform, followers");
+            const { data: posts, error: postsError } =
+                await supabaseAdmin
+                    .from("posts")
+                    .select("metrics, platforms, status");
+
+            if (postsError) {
+                return res.status(500).json({
+                    error: postsError.message,
+                });
+            }
+
+            const { data: accounts, error: accountsError } =
+                await supabaseAdmin
+                    .from("accounts")
+                    .select("platform, followers");
+
+            if (accountsError) {
+                return res.status(500).json({
+                    error: accountsError.message,
+                });
+            }
 
             if (!aiEnabled()) {
                 return res.json({
@@ -352,9 +582,9 @@ agentsRouter.post(
 
             return res.json({ insight });
         } catch (e: any) {
-            return res
-                .status(502)
-                .json({ error: e.message || "Insight generation failed." });
+            return res.status(502).json({
+                error: e.message || "Insight generation failed.",
+            });
         }
     }
 );
@@ -362,5 +592,10 @@ agentsRouter.post(
 // ---------------------------------------------------------------------------
 // AUTO-START SCHEDULER
 // ---------------------------------------------------------------------------
-// Runs an immediate tick, then hourly. Idempotent — safe to call twice.
+// Preserve automatic scheduling.
+// This runs an immediate tick, then hourly.
+// Idempotent — safe to call twice.
+//
+// Manual scheduler controls remain Admin-only.
+// Editors cannot manually trigger publishing.
 startAutoScheduler();

@@ -37,8 +37,9 @@ export async function draftPost(theme: string, tone?: string): Promise<string> {
         {
             role: "system",
             content:
-                "You are a social media copywriter for a non-profit called Healing Hearts. " +
+                "You are a social media copywriter for a non-profit called HH Healing Hearts Inc. " +
                 "Write warm, hopeful, concise posts with 2-4 relevant hashtags. " +
+                "Use the organization name 'HH Healing Hearts Inc.' exactly. " +
                 "Return only the post copy.",
         },
         {
@@ -54,7 +55,7 @@ export async function draftReply(message: string, category: string): Promise<str
             {
                 role: "system",
                 content:
-                    "You are a community manager for Healing Hearts. " +
+                    "You are a community manager for HH Healing Hearts Inc. " +
                     "Reply to comments warmly, briefly, and professionally. " +
                     "Return only the reply text (no quotes).",
             },
@@ -76,7 +77,8 @@ export async function analyticsInsight(input: {
             {
                 role: "system",
                 content:
-                    "You are a social media analyst. Reply with 3-5 concise, actionable bullet points " +
+                    "You are a social media analyst for HH Healing Hearts Inc. " +
+                    "Reply with 3-5 concise, actionable bullet points " +
                     "starting each line with '• '. No preamble, no closing summary.",
             },
             {

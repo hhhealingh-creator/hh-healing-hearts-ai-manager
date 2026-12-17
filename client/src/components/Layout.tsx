@@ -1,41 +1,87 @@
 
 import { useState } from "react";
 import { NavLink, Outlet, useLocation } from "react-router-dom";
-import { useAuth } from "../lib/auth";
+import { useAuth, Role } from "../lib/auth";
 import { Logo } from "./Logo";
 
-// ============================================================
-// MAIN NAVIGATION
-// ============================================================
+interface NavItem {
+    to: string;
+    label: string;
+    icon: string;
+    roles: Role[];
+}
 
-const NAV = [
-    { to: "/", label: "Overview Dashboard", icon: "🏠" },
-    { to: "/content", label: "Content Studio", icon: "✍️" },
+const ALL_ROLES: Role[] = ["admin", "editor", "viewer"];
+const ADMIN_EDITOR: Role[] = ["admin", "editor"];
+const ADMIN_ONLY: Role[] = ["admin"];
 
-    // Post approval queue
-    { to: "/approvals", label: "Post Needs Review", icon: "📋" },
-
-    { to: "/calendar", label: "Social Media Calendar", icon: "🗓️" },
-    { to: "/inbox", label: "Comments & Inbox", icon: "💬" },
-    { to: "/agents", label: "AI Agents", icon: "🤖" },
-    { to: "/analytics", label: "Analytics & Reports", icon: "📊" },
-    { to: "/integrations", label: "Integrations", icon: "🔌" },
-    { to: "/settings", label: "Settings", icon: "⚙️" },
+const NAV: NavItem[] = [
+    {
+        to: "/",
+        label: "Overview Dashboard",
+        icon: "🏠",
+        roles: ADMIN_ONLY,
+    },
+    {
+        to: "/content",
+        label: "Content Studio",
+        icon: "✍️",
+        roles: ADMIN_EDITOR,
+    },
+    {
+        to: "/approvals",
+        label: "Post Needs Review",
+        icon: "📋",
+        roles: ADMIN_ONLY,
+    },
+    {
+        to: "/calendar",
+        label: "Social Media Calendar",
+        icon: "🗓️",
+        roles: ADMIN_EDITOR,
+    },
+    {
+        to: "/inbox",
+        label: "Comments & Inbox",
+        icon: "💬",
+        roles: ADMIN_EDITOR,
+    },
+    {
+        to: "/agents",
+        label: "AI Agents",
+        icon: "🤖",
+        roles: ADMIN_ONLY,
+    },
+    {
+        to: "/analytics",
+        label: "Analytics & Reports",
+        icon: "📊",
+        roles: ALL_ROLES,
+    },
+    {
+        to: "/integrations",
+        label: "Integrations",
+        icon: "🔌",
+        roles: ADMIN_ONLY,
+    },
+    {
+        to: "/settings",
+        label: "Settings",
+        icon: "⚙️",
+        roles: ADMIN_ONLY,
+    },
 ];
-
-// ============================================================
-// LAYOUT COMPONENT
-// ============================================================
 
 export function Layout() {
     const { user, logout } = useAuth();
-
     const [open, setOpen] = useState(false);
-
     const { pathname } = useLocation();
 
-    // Identify the current navigation page
-    const current = NAV.find((item) =>
+    const visibleNavigation = NAV.filter((item) =>
+        user ? item.roles.includes(user.role) : false
+    );
+
+    const current = visibleNavigation.find((item) =>
         item.to === "/"
             ? pathname === "/"
             : pathname === item.to || pathname.startsWith(`${item.to}/`)
@@ -43,14 +89,7 @@ export function Layout() {
 
     return (
         <div className="app-shell">
-
-            {/* ==================================================
-                SIDEBAR
-            ================================================== */}
-
             <aside className={`sidebar ${open ? "open" : ""}`}>
-
-                {/* BRAND */}
                 <div className="brand">
                     <Logo />
 
@@ -60,10 +99,8 @@ export function Layout() {
                     </div>
                 </div>
 
-                {/* NAVIGATION */}
                 <nav className="nav" aria-label="Main navigation">
-
-                    {NAV.map((item) => (
+                    {visibleNavigation.map((item) => (
                         <NavLink
                             key={item.to}
                             to={item.to}
@@ -80,13 +117,10 @@ export function Layout() {
                             <span>{item.label}</span>
                         </NavLink>
                     ))}
-
                 </nav>
 
-                {/* SIDEBAR SPACER */}
                 <div className="spacer" />
 
-                {/* ORGANIZATION TAGLINE */}
                 <div
                     style={{
                         borderTop: "1px solid rgba(255,255,255,.12)",
@@ -99,21 +133,11 @@ export function Layout() {
                         Touching Hearts. Transforming Lives. Restoring Hope.
                     </em>
                 </div>
-
             </aside>
 
-            {/* ==================================================
-                MAIN CONTENT
-            ================================================== */}
-
             <div className="main">
-
-                {/* TOP BAR */}
                 <header className="topbar">
-
                     <div className="row">
-
-                        {/* MOBILE MENU BUTTON */}
                         <button
                             className="hamburger"
                             aria-label="Open menu"
@@ -123,15 +147,10 @@ export function Layout() {
                             ☰
                         </button>
 
-                        <h2>
-                            {current?.label ?? "Overview"}
-                        </h2>
-
+                        <h2>{current?.label ?? "Dashboard"}</h2>
                     </div>
 
-                    {/* USER INFORMATION */}
                     <div className="user">
-
                         <div className="avatar" aria-hidden="true">
                             {(user?.display_name || user?.email || "U")
                                 .slice(0, 1)
@@ -151,25 +170,19 @@ export function Layout() {
                             </div>
                         </div>
 
-                        {/* SIGN OUT */}
                         <button
                             className="btn-ghost btn-sm"
                             onClick={() => void logout()}
                         >
                             Sign out
                         </button>
-
                     </div>
-
                 </header>
 
-                {/* PAGE CONTENT */}
                 <main className="page">
                     <Outlet />
                 </main>
-
             </div>
-
         </div>
     );
 }

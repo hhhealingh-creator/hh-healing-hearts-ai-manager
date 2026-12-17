@@ -175,6 +175,7 @@ async function fetchPlatformData<T>(
 integrationsRouter.get(
     "/status",
     requireAuth,
+    requireRole("admin"),
     async (_req: Request, res: Response) => {
         try {
             const meta = await getMetaStatus();
