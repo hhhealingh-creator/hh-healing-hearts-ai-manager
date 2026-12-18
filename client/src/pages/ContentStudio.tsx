@@ -1,3 +1,4 @@
+
 import {
     FormEvent,
     useEffect,
@@ -32,6 +33,7 @@ interface DraftResponse {
 
 type ImageKind = "photo" | "flyer";
 type AspectRatio = "square" | "portrait" | "landscape";
+
 type FlyerPurpose =
     | "donation"
     | "event"
@@ -41,17 +43,20 @@ type FlyerPurpose =
     | "program"
     | "general";
 
-const FLYER_PURPOSES: { id: FlyerPurpose; label: string; description: string }[] = [
-    { id: "event", label: "Event Announcement", description: "RSVP, date, venue" },
-    { id: "donation", label: "Donation / Fundraising", description: "Appeal + donate CTA" },
-    { id: "community-outreach", label: "Community Outreach", description: "Welcome new communities" },
-    { id: "awareness", label: "Awareness Campaign", description: "Raise awareness, stat-driven" },
-    { id: "volunteer", label: "Volunteer Recruitment", description: "Recruit helpers" },
-    { id: "program", label: "Program Overview", description: "Explain a service" },
-    { id: "general", label: "General / Other", description: "Any announcement" },
-];
+const FLYER_PURPOSES: {
+    id: FlyerPurpose;
+    label: string;
+    description: string;
+}[] = [
+        { id: "event", label: "Event Announcement", description: "RSVP, date, venue" },
+        { id: "donation", label: "Donation / Fundraising", description: "Appeal + donate CTA" },
+        { id: "community-outreach", label: "Community Outreach", description: "Welcome new communities" },
+        { id: "awareness", label: "Awareness Campaign", description: "Raise awareness, stat-driven" },
+        { id: "volunteer", label: "Volunteer Recruitment", description: "Recruit helpers" },
+        { id: "program", label: "Program Overview", description: "Explain a service" },
+        { id: "general", label: "General / Other", description: "Any announcement" },
+    ];
 
-// Auto-suggested design per purpose
 const PURPOSE_DEFAULT_DESIGN: Record<FlyerPurpose, string> = {
     event: "bold-split",
     donation: "bold-banner",
@@ -100,12 +105,30 @@ const STATUS_COLORS: Record<string, { color: string; soft: string }> = {
     failed: { color: "#dc2626", soft: "rgba(220,38,38,.12)" },
 };
 
-const DEFAULT_STATUS = { color: "#6b7280", soft: "rgba(107,114,128,.14)" };
-const statusColor = (s: string) => STATUS_COLORS[(s || "").toLowerCase()] ?? DEFAULT_STATUS;
+const DEFAULT_STATUS = {
+    color: "#6b7280",
+    soft: "rgba(107,114,128,.14)",
+};
 
-const PLATFORM_META: Record<string, { icon: string; color: string; soft: string; label: string }> = {
-    facebook: { icon: "bi-facebook", color: "#1877f2", soft: "rgba(24,119,242,.12)", label: "Facebook" },
-    instagram: { icon: "bi-instagram", color: "#e1306c", soft: "rgba(225,48,108,.12)", label: "Instagram" },
+const statusColor = (s: string) =>
+    STATUS_COLORS[(s || "").toLowerCase()] ?? DEFAULT_STATUS;
+
+const PLATFORM_META: Record<
+    string,
+    { icon: string; color: string; soft: string; label: string }
+> = {
+    facebook: {
+        icon: "bi-facebook",
+        color: "#1877f2",
+        soft: "rgba(24,119,242,.12)",
+        label: "Facebook",
+    },
+    instagram: {
+        icon: "bi-instagram",
+        color: "#e1306c",
+        soft: "rgba(225,48,108,.12)",
+        label: "Instagram",
+    },
 };
 
 const platformMeta = (p: string) =>
@@ -116,11 +139,47 @@ const platformMeta = (p: string) =>
         label: p,
     };
 
+const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
+const MIN_IMAGE_DESCRIPTION_LENGTH = 30;
+
+// ─────────────────────────────────────────────────────────────────────────────
+// IMAGE DESCRIPTION PROMPTS
+// ─────────────────────────────────────────────────────────────────────────────
+
+const FLYER_DESCRIPTION_PLACEHOLDER =
+    "Describe the visual scene you want on your flyer.\n\n" +
+    "Example:\n" +
+    "Create a vibrant, professional community outreach flyer featuring a diverse group of African families and volunteers gathered in a welcoming community centre. Show volunteers interacting warmly with parents and children. Include natural expressions, genuine smiles, warm lighting and an uplifting atmosphere. Use a clean, modern composition with clear space for the headline and event details. Use a polished nonprofit campaign aesthetic.";
+
+const PHOTO_DESCRIPTION_PLACEHOLDER =
+    "Describe the photograph you want to create.\n\n" +
+    "Example:\n" +
+    "Create a realistic documentary-style photograph of a diverse group of African volunteers planting trees in a community garden at sunrise. Show people actively working together, wearing casual outdoor clothing, with young trees and greenery in the background. Capture natural expressions, authentic interactions, warm golden sunlight and a hopeful atmosphere. Use professional photography, realistic skin textures and natural colours.";
+
+const IMAGE_DESCRIPTION_GUIDANCE: Record<ImageKind, string> = {
+    flyer:
+        "Describe the people, activities, setting, composition, lighting, mood and visual arrangement. " +
+        "Your caption will provide the flyer headline, message and call to action.",
+    photo:
+        "Describe the subjects, actions, environment, clothing, lighting, camera perspective, " +
+        "photographic style and atmosphere.",
+};
+
 // ─────────────────────────────────────────────────────────────────────────────
 // SHARED UI PRIMITIVES
 // ─────────────────────────────────────────────────────────────────────────────
 
-function IconBadge({ icon, color, soft, size = 40 }: { icon: string; color: string; soft: string; size?: number }) {
+function IconBadge({
+    icon,
+    color,
+    soft,
+    size = 40,
+}: {
+    icon: string;
+    color: string;
+    soft: string;
+    size?: number;
+}) {
     return (
         <span
             aria-hidden="true"
@@ -144,6 +203,7 @@ function IconBadge({ icon, color, soft, size = 40 }: { icon: string; color: stri
 
 function StatusPill({ status }: { status: string }) {
     const c = statusColor(status);
+
     return (
         <span
             className="pill"
@@ -157,23 +217,53 @@ function StatusPill({ status }: { status: string }) {
                 gap: ".3rem",
             }}
         >
-            <i className="bi bi-circle-fill" style={{ fontSize: ".45rem" }} aria-hidden="true" />
+            <i
+                className="bi bi-circle-fill"
+                style={{ fontSize: ".45rem" }}
+                aria-hidden="true"
+            />
             {status.replace("_", " ")}
         </span>
     );
 }
 
-function CardTitle({ icon, color, soft, children }: { icon: string; color: string; soft: string; children: ReactNode }) {
+function CardTitle({
+    icon,
+    color,
+    soft,
+    children,
+}: {
+    icon: string;
+    color: string;
+    soft: string;
+    children: ReactNode;
+}) {
     return (
-        <h3 style={{ display: "flex", alignItems: "center", gap: ".55rem", margin: 0 }}>
+        <h3
+            style={{
+                display: "flex",
+                alignItems: "center",
+                gap: ".55rem",
+                margin: 0,
+            }}
+        >
             <IconBadge icon={icon} color={color} soft={soft} size={28} />
             {children}
         </h3>
     );
 }
 
-function PlatformToggle({ platform, active, onToggle }: { platform: string; active: boolean; onToggle: () => void }) {
+function PlatformToggle({
+    platform,
+    active,
+    onToggle,
+}: {
+    platform: string;
+    active: boolean;
+    onToggle: () => void;
+}) {
     const m = platformMeta(platform);
+
     return (
         <button
             type="button"
@@ -200,8 +290,6 @@ function PlatformToggle({ platform, active, onToggle }: { platform: string; acti
     );
 }
 
-const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
-
 // ─────────────────────────────────────────────────────────────────────────────
 // CONTENT STUDIO
 // ─────────────────────────────────────────────────────────────────────────────
@@ -223,9 +311,10 @@ export function ContentStudio() {
     const [imagePrompt, setImagePrompt] = useState("");
     const [imageGenAvailable, setImageGenAvailable] = useState(false);
     const [mediaEndpointOk, setMediaEndpointOk] = useState<boolean | null>(null);
+
     const fileInputRef = useRef<HTMLInputElement | null>(null);
 
-    // ✅ Image studio controls — all present
+    // Image studio controls
     const [imageKind, setImageKind] = useState<ImageKind>("flyer");
     const [imagePurpose, setImagePurpose] = useState<FlyerPurpose>("event");
     const [imageStyle, setImageStyle] = useState<string>("bold-split");
@@ -238,6 +327,7 @@ export function ContentStudio() {
     async function load() {
         setLoading(true);
         setLoadError(null);
+
         try {
             const data = await api.get<Post[]>("/posts");
             setPosts(Array.isArray(data) ? data : []);
@@ -253,6 +343,7 @@ export function ContentStudio() {
 
     useEffect(() => {
         load();
+
         api.get<{ enabled: boolean }>("/media/status")
             .then((s) => {
                 setImageGenAvailable(!!s.enabled);
@@ -268,7 +359,10 @@ export function ContentStudio() {
         e.preventDefault();
 
         if (platforms.includes("instagram") && !mediaUrl) {
-            toast.push("Instagram requires an image. Upload or generate one first.", "error");
+            toast.push(
+                "Instagram requires an image. Upload or generate one first.",
+                "error",
+            );
             return;
         }
 
@@ -280,14 +374,23 @@ export function ContentStudio() {
                 platforms,
                 media_url: mediaUrl,
                 status: postStatus,
-                scheduled_for: schedule ? new Date(schedule).toISOString() : null,
+                scheduled_for: schedule
+                    ? new Date(schedule).toISOString()
+                    : null,
             });
-            toast.push(postStatus === "scheduled" ? "Post scheduled automatically!" : "Draft saved");
+
+            toast.push(
+                postStatus === "scheduled"
+                    ? "Post scheduled automatically!"
+                    : "Draft saved",
+            );
+
             setContent("");
             setSchedule("");
             setTheme("");
             setImagePrompt("");
             setMediaUrl(null);
+
             load();
         } catch (e: any) {
             toast.push(e.error || "Failed to save post", "error");
@@ -299,13 +402,19 @@ export function ContentStudio() {
             toast.push("Enter a theme first", "error");
             return;
         }
+
         setDrafting(true);
+
         try {
-            const r = await api.post<DraftResponse>("/agents/content/draft", { theme, platforms });
+            const r = await api.post<DraftResponse>(
+                "/agents/content/draft",
+                { theme, platforms },
+            );
+
             setContent(r.content);
             toast.push("AI draft ready");
         } catch (e: any) {
-            toast.push(e.error, "error");
+            toast.push(e.error || "AI drafting failed", "error");
         } finally {
             setDrafting(false);
         }
@@ -313,55 +422,108 @@ export function ContentStudio() {
 
     async function handleFileUpload(e: ChangeEvent<HTMLInputElement>) {
         const file = e.target.files?.[0];
+
         if (!file) return;
 
         if (!file.type.startsWith("image/")) {
             toast.push("Please choose an image file", "error");
-            if (fileInputRef.current) fileInputRef.current.value = "";
+
+            if (fileInputRef.current) {
+                fileInputRef.current.value = "";
+            }
+
             return;
         }
+
         if (file.size > MAX_IMAGE_BYTES) {
             toast.push("Image must be under 10 MB", "error");
-            if (fileInputRef.current) fileInputRef.current.value = "";
+
+            if (fileInputRef.current) {
+                fileInputRef.current.value = "";
+            }
+
             return;
         }
 
         setUploading(true);
+
         try {
-            const r = await api.upload<{ url: string }>("/media/upload", file);
+            const r = await api.upload<{ url: string }>(
+                "/media/upload",
+                file,
+            );
+
             setMediaUrl(r.url);
             toast.push("Image uploaded");
         } catch (err: any) {
             toast.push(err?.error || "Upload failed", "error");
         } finally {
             setUploading(false);
-            if (fileInputRef.current) fileInputRef.current.value = "";
+
+            if (fileInputRef.current) {
+                fileInputRef.current.value = "";
+            }
         }
     }
 
     async function generateImage() {
-        if (!imagePrompt.trim()) {
-            toast.push("Enter an image description first", "error");
+        const description = imagePrompt.trim();
+
+        if (!description) {
+            toast.push(
+                "Please describe the flyer or photo you want to create.",
+                "error",
+            );
             return;
         }
+
+        if (description.length < MIN_IMAGE_DESCRIPTION_LENGTH) {
+            toast.push(
+                `Please provide a more detailed visual description (at least ${MIN_IMAGE_DESCRIPTION_LENGTH} characters).`,
+                "error",
+            );
+            return;
+        }
+
         setGenerating(imageKind);
+
         try {
             const r = await api.post<{ url: string }>("/media/generate", {
-                prompt: imagePrompt.trim(),
-                // ✅ Caption becomes the AI's primary source for flyer copy
+                prompt: description,
+
+                // Caption is the source for flyer headlines, copy and CTA.
                 caption: content.trim() || undefined,
+
                 kind: imageKind,
                 purpose: imageKind === "flyer" ? imagePurpose : undefined,
                 design: imageKind === "flyer" ? imageStyle : undefined,
                 style: imageKind === "photo" ? imageStyle : undefined,
                 aspectRatio,
                 addLogo,
-                // NOTE: no variantSeed — backend generates a fresh one per call
+
+                // Fresh variants are generated by the backend.
             });
+
+            if (!r?.url) {
+                throw new Error("The image generation service returned no image URL.");
+            }
+
             setMediaUrl(r.url);
-            toast.push(imageKind === "flyer" ? "Flyer generated" : "Image generated");
+
+            toast.push(
+                imageKind === "flyer"
+                    ? "Flyer generated successfully"
+                    : "Photo generated successfully",
+            );
         } catch (err: any) {
-            toast.push(err?.error || "Generation failed", "error");
+            console.error("[IMAGE GENERATION ERROR]", err);
+
+            toast.push(
+                err?.error ||
+                err?.message ||
+                "Image generation failed. Please try again.",
+                "error",
+            );
         } finally {
             setGenerating(null);
         }
@@ -371,16 +533,39 @@ export function ContentStudio() {
         setDesignSeed((s) => s + 1);
     }
 
-    // When purpose changes, auto-suggest its preferred design
     function changePurpose(next: FlyerPurpose) {
         setImagePurpose(next);
+
         const suggested = PURPOSE_DEFAULT_DESIGN[next];
-        if (suggested) setImageStyle(suggested);
+
+        if (suggested) {
+            setImageStyle(suggested);
+        }
     }
 
-    const instagramTooLong = platforms.includes("instagram") && content.length > 2200;
-    const instagramNeedsMedia = platforms.includes("instagram") && !mediaUrl;
+    function changeImageKind(next: ImageKind) {
+        setImageKind(next);
+
+        setImagePrompt("");
+
+        if (next === "flyer") {
+            setImagePurpose("event");
+            setImageStyle("bold-split");
+            setAspectRatio("portrait");
+        } else {
+            setImageStyle("warm");
+            setAspectRatio("square");
+        }
+    }
+
+    const instagramTooLong =
+        platforms.includes("instagram") && content.length > 2200;
+
+    const instagramNeedsMedia =
+        platforms.includes("instagram") && !mediaUrl;
+
     const isBusy = uploading || generating !== null;
+
     const canSave =
         content.trim().length > 0 &&
         platforms.length > 0 &&
@@ -388,27 +573,54 @@ export function ContentStudio() {
         !instagramNeedsMedia &&
         !isBusy;
 
-    const activePurpose = FLYER_PURPOSES.find((p) => p.id === imagePurpose);
+    const activePurpose = FLYER_PURPOSES.find(
+        (p) => p.id === imagePurpose,
+    );
+
+    const imageDescriptionValid =
+        imagePrompt.trim().length >= MIN_IMAGE_DESCRIPTION_LENGTH;
 
     return (
         <>
             <div className="grid cols-2">
                 <div className="card">
                     <div className="card-header">
-                        <CardTitle icon="bi-pencil-square" color="#1d4ed8" soft="rgba(29,78,216,.12)">
+                        <CardTitle
+                            icon="bi-pencil-square"
+                            color="#1d4ed8"
+                            soft="rgba(29,78,216,.12)"
+                        >
                             Compose
                         </CardTitle>
                     </div>
 
                     <form onSubmit={createPost}>
                         <div style={aiThemeBox}>
-                            <div style={{ display: "flex", alignItems: "center", gap: ".6rem", marginBottom: ".7rem" }}>
-                                <IconBadge icon="bi-stars" color="#7c3aed" soft="rgba(124,58,237,.12)" size={32} />
+                            <div
+                                style={{
+                                    display: "flex",
+                                    alignItems: "center",
+                                    gap: ".6rem",
+                                    marginBottom: ".7rem",
+                                }}
+                            >
+                                <IconBadge
+                                    icon="bi-stars"
+                                    color="#7c3aed"
+                                    soft="rgba(124,58,237,.12)"
+                                    size={32}
+                                />
+
                                 <div>
-                                    <div style={{ fontWeight: 600, fontSize: ".9rem" }}>AI theme prompt</div>
-                                    <div className="muted small">Draft a caption</div>
+                                    <div style={{ fontWeight: 600, fontSize: ".9rem" }}>
+                                        AI theme prompt
+                                    </div>
+                                    <div className="muted small">
+                                        Draft a caption
+                                    </div>
                                 </div>
                             </div>
+
                             <div className="row" style={{ gap: ".5rem" }}>
                                 <input
                                     value={theme}
@@ -416,6 +628,7 @@ export function ContentStudio() {
                                     placeholder="e.g. volunteer appreciation week"
                                     style={{ flex: 1 }}
                                 />
+
                                 <button
                                     type="button"
                                     className="btn-sm btn-primary"
@@ -428,7 +641,12 @@ export function ContentStudio() {
                                         whiteSpace: "nowrap",
                                     }}
                                 >
-                                    <i className={`bi ${drafting ? "bi-hourglass-split" : "bi-magic"}`} />
+                                    <i
+                                        className={`bi ${drafting
+                                                ? "bi-hourglass-split"
+                                                : "bi-magic"
+                                            }`}
+                                    />
                                     {drafting ? "Drafting…" : "Draft"}
                                 </button>
                             </div>
@@ -436,36 +654,80 @@ export function ContentStudio() {
 
                         <div className="form-row">
                             <label>Caption</label>
-                            <textarea rows={6} value={content} onChange={(e) => setContent(e.target.value)} required />
-                            <div style={{ display: "flex", justifyContent: "space-between", marginTop: ".25rem" }}>
+
+                            <textarea
+                                rows={6}
+                                value={content}
+                                onChange={(e) => setContent(e.target.value)}
+                                required
+                            />
+
+                            <div
+                                style={{
+                                    display: "flex",
+                                    justifyContent: "space-between",
+                                    marginTop: ".25rem",
+                                }}
+                            >
                                 {instagramTooLong ? (
-                                    <span className="small" style={{ color: "#dc2626" }}>
-                                        <i className="bi bi-exclamation-triangle" style={{ marginRight: ".3rem" }} />
+                                    <span
+                                        className="small"
+                                        style={{ color: "#dc2626" }}
+                                    >
+                                        <i
+                                            className="bi bi-exclamation-triangle"
+                                            style={{ marginRight: ".3rem" }}
+                                        />
                                         Instagram limit is 2,200 characters
                                     </span>
                                 ) : (
                                     <span />
                                 )}
-                                <span className="muted small">{content.length} characters</span>
+
+                                <span className="muted small">
+                                    {content.length} characters
+                                </span>
                             </div>
-                            <div className="muted small" style={{ marginTop: ".35rem", fontSize: ".75rem" }}>
-                                <i className="bi bi-info-circle" style={{ marginRight: ".3rem" }} />
-                                This caption is also sent to the flyer AI as its primary source. Whatever you write here shapes the flyer's headline, CTA, and body.
+
+                            <div
+                                className="muted small"
+                                style={{
+                                    marginTop: ".35rem",
+                                    fontSize: ".75rem",
+                                }}
+                            >
+                                <i
+                                    className="bi bi-info-circle"
+                                    style={{ marginRight: ".3rem" }}
+                                />
+                                This caption is also sent to the flyer AI as its
+                                primary source. Whatever you write here shapes
+                                the flyer's headline, CTA and body.
                             </div>
                         </div>
 
                         <div className="form-row">
                             <label>Media</label>
+
                             {mediaEndpointOk === false && (
                                 <div style={mediaWarningBox}>
-                                    <i className="bi bi-exclamation-triangle" style={{ marginRight: ".35rem" }} />
-                                    Media endpoints are not reachable. Register <code>mediaRouter</code> in Express.
+                                    <i
+                                        className="bi bi-exclamation-triangle"
+                                        style={{ marginRight: ".35rem" }}
+                                    />
+                                    Media endpoints are not reachable. Register{" "}
+                                    <code>mediaRouter</code> in Express.
                                 </div>
                             )}
 
                             {mediaUrl ? (
                                 <div style={mediaPreviewWrapper}>
-                                    <img src={mediaUrl} alt="Post media" style={mediaPreviewImg} />
+                                    <img
+                                        src={mediaUrl}
+                                        alt="Post media"
+                                        style={mediaPreviewImg}
+                                    />
+
                                     <button
                                         type="button"
                                         onClick={() => setMediaUrl(null)}
@@ -477,16 +739,28 @@ export function ContentStudio() {
                                 </div>
                             ) : (
                                 <>
-                                    <div className="row" style={{ flexWrap: "wrap", gap: ".5rem" }}>
+                                    <div
+                                        className="row"
+                                        style={{
+                                            flexWrap: "wrap",
+                                            gap: ".5rem",
+                                        }}
+                                    >
                                         <label
                                             style={{
                                                 ...uploadBtn,
-                                                cursor: uploading ? "wait" : "pointer",
+                                                cursor: uploading
+                                                    ? "wait"
+                                                    : "pointer",
                                                 opacity: uploading ? 0.6 : 1,
                                             }}
                                         >
                                             <i className="bi bi-upload" />
-                                            {uploading ? "Uploading…" : "Upload from device"}
+
+                                            {uploading
+                                                ? "Uploading…"
+                                                : "Upload from device"}
+
                                             <input
                                                 ref={fileInputRef}
                                                 type="file"
@@ -505,7 +779,7 @@ export function ContentStudio() {
                                                     display: "flex",
                                                     alignItems: "center",
                                                     gap: ".6rem",
-                                                    marginBottom: ".6rem",
+                                                    marginBottom: ".8rem",
                                                 }}
                                             >
                                                 <IconBadge
@@ -514,144 +788,309 @@ export function ContentStudio() {
                                                     soft="rgba(8,145,178,.12)"
                                                     size={28}
                                                 />
+
                                                 <div>
-                                                    <div style={{ fontWeight: 600, fontSize: ".85rem" }}>
+                                                    <div
+                                                        style={{
+                                                            fontWeight: 600,
+                                                            fontSize: ".85rem",
+                                                        }}
+                                                    >
                                                         AI image studio
                                                     </div>
+
                                                     <div className="muted small">
-                                                        On-brand flyers &amp; photos with your logo
+                                                        On-brand flyers and photos
+                                                        with your logo
                                                     </div>
                                                 </div>
                                             </div>
 
-                                            <input
-                                                value={imagePrompt}
-                                                onChange={(e) => setImagePrompt(e.target.value)}
-                                                placeholder={
-                                                    imageKind === "flyer"
-                                                        ? "e.g. families gathering in a park"
-                                                        : "e.g. volunteers planting trees at sunrise"
-                                                }
-                                                style={{ width: "100%", marginBottom: ".5rem" }}
-                                            />
+                                            {/* IMAGE DESCRIPTION */}
 
-                                            {/* Photo / Flyer toggle */}
+                                            <div style={{ marginBottom: ".8rem" }}>
+                                                <label
+                                                    htmlFor="image-visual-description"
+                                                    style={{
+                                                        display: "block",
+                                                        fontWeight: 600,
+                                                        fontSize: ".85rem",
+                                                        marginBottom: ".4rem",
+                                                    }}
+                                                >
+                                                    <i
+                                                        className="bi bi-card-text"
+                                                        style={{
+                                                            marginRight: ".4rem",
+                                                            color: "#0891b2",
+                                                        }}
+                                                    />
+
+                                                    {imageKind === "flyer"
+                                                        ? "Describe the flyer design and visual scene"
+                                                        : "Describe the photo you want to create"}
+                                                </label>
+
+                                                <textarea
+                                                    id="image-visual-description"
+                                                    value={imagePrompt}
+                                                    onChange={(e) =>
+                                                        setImagePrompt(e.target.value)
+                                                    }
+                                                    rows={6}
+                                                    placeholder={
+                                                        imageKind === "flyer"
+                                                            ? FLYER_DESCRIPTION_PLACEHOLDER
+                                                            : PHOTO_DESCRIPTION_PLACEHOLDER
+                                                    }
+                                                    minLength={
+                                                        MIN_IMAGE_DESCRIPTION_LENGTH
+                                                    }
+                                                    style={{
+                                                        width: "100%",
+                                                        minHeight: 150,
+                                                        resize: "vertical",
+                                                        lineHeight: 1.6,
+                                                        padding: ".75rem",
+                                                        borderRadius: 9,
+                                                        fontFamily: "inherit",
+                                                        fontSize: ".85rem",
+                                                        boxSizing: "border-box",
+                                                    }}
+                                                />
+
+                                                <div
+                                                    style={{
+                                                        display: "flex",
+                                                        justifyContent: "space-between",
+                                                        alignItems: "flex-start",
+                                                        gap: ".5rem",
+                                                        marginTop: ".4rem",
+                                                    }}
+                                                >
+                                                    <span
+                                                        className="muted small"
+                                                        style={{
+                                                            fontSize: ".75rem",
+                                                            lineHeight: 1.5,
+                                                        }}
+                                                    >
+                                                        <i
+                                                            className="bi bi-lightbulb"
+                                                            style={{
+                                                                marginRight: ".3rem",
+                                                            }}
+                                                        />
+                                                        {IMAGE_DESCRIPTION_GUIDANCE[
+                                                            imageKind
+                                                        ]}
+                                                    </span>
+
+                                                    <span
+                                                        className="small"
+                                                        style={{
+                                                            flexShrink: 0,
+                                                            color: imageDescriptionValid
+                                                                ? "#059669"
+                                                                : "#d97706",
+                                                            fontWeight: 600,
+                                                        }}
+                                                    >
+                                                        {imagePrompt.length} chars
+                                                    </span>
+                                                </div>
+
+                                                {imagePrompt.trim().length > 0 &&
+                                                    !imageDescriptionValid && (
+                                                        <div
+                                                            className="small"
+                                                            style={{
+                                                                color: "#d97706",
+                                                                marginTop: ".35rem",
+                                                            }}
+                                                        >
+                                                            <i
+                                                                className="bi bi-info-circle"
+                                                                style={{
+                                                                    marginRight: ".3rem",
+                                                                }}
+                                                            />
+                                                            Please provide at least{" "}
+                                                            {MIN_IMAGE_DESCRIPTION_LENGTH}{" "}
+                                                            characters describing
+                                                            the image.
+                                                        </div>
+                                                    )}
+                                            </div>
+
+                                            {/* PHOTO / FLYER TOGGLE */}
+
                                             <div
                                                 className="row"
                                                 style={{
                                                     gap: ".4rem",
-                                                    marginBottom: ".55rem",
+                                                    marginBottom: ".7rem",
                                                     flexWrap: "wrap",
                                                 }}
                                             >
-                                                {(["flyer", "photo"] as ImageKind[]).map((k) => (
+                                                {(
+                                                    ["flyer", "photo"] as ImageKind[]
+                                                ).map((k) => (
                                                     <button
                                                         key={k}
                                                         type="button"
-                                                        onClick={() => {
-                                                            setImageKind(k);
-                                                            if (k === "flyer") {
-                                                                setImagePurpose("event");
-                                                                setImageStyle("bold-split");
-                                                            } else {
-                                                                setImageStyle("warm");
-                                                            }
-                                                            setAspectRatio(k === "flyer" ? "portrait" : "square");
-                                                        }}
+                                                        onClick={() =>
+                                                            changeImageKind(k)
+                                                        }
                                                         className="btn-sm"
                                                         style={{
                                                             borderColor:
-                                                                imageKind === k ? "#0891b2" : "var(--line)",
+                                                                imageKind === k
+                                                                    ? "#0891b2"
+                                                                    : "var(--line)",
                                                             background:
                                                                 imageKind === k
                                                                     ? "rgba(8,145,178,.12)"
                                                                     : "transparent",
-                                                            color: imageKind === k ? "#0891b2" : "inherit",
+                                                            color:
+                                                                imageKind === k
+                                                                    ? "#0891b2"
+                                                                    : "inherit",
                                                             textTransform: "capitalize",
                                                         }}
                                                     >
                                                         <i
-                                                            className={`bi ${k === "flyer" ? "bi-palette" : "bi-camera"
+                                                            className={`bi ${k === "flyer"
+                                                                    ? "bi-palette"
+                                                                    : "bi-camera"
                                                                 }`}
-                                                            style={{ marginRight: ".3rem" }}
+                                                            style={{
+                                                                marginRight: ".3rem",
+                                                            }}
                                                         />
                                                         {k}
                                                     </button>
                                                 ))}
                                             </div>
 
-                                            {/* Purpose (flyers only) */}
+                                            {/* PURPOSE */}
+
                                             {imageKind === "flyer" && (
-                                                <div style={{ marginBottom: ".55rem" }}>
+                                                <div
+                                                    style={{
+                                                        marginBottom: ".7rem",
+                                                    }}
+                                                >
                                                     <label
                                                         className="muted small"
-                                                        style={{ display: "block", marginBottom: ".25rem" }}
+                                                        style={{
+                                                            display: "block",
+                                                            marginBottom: ".3rem",
+                                                        }}
                                                     >
                                                         What is this flyer for?
                                                     </label>
+
                                                     <select
                                                         value={imagePurpose}
                                                         onChange={(e) =>
-                                                            changePurpose(e.target.value as FlyerPurpose)
+                                                            changePurpose(
+                                                                e.target.value as FlyerPurpose,
+                                                            )
                                                         }
                                                         style={{ width: "100%" }}
                                                     >
                                                         {FLYER_PURPOSES.map((p) => (
-                                                            <option key={p.id} value={p.id}>
-                                                                {p.label} — {p.description}
+                                                            <option
+                                                                key={p.id}
+                                                                value={p.id}
+                                                            >
+                                                                {p.label} —{" "}
+                                                                {p.description}
                                                             </option>
                                                         ))}
                                                     </select>
+
                                                     {activePurpose && (
                                                         <div
                                                             className="muted small"
-                                                            style={{ marginTop: ".25rem", fontSize: ".75rem" }}
+                                                            style={{
+                                                                marginTop: ".3rem",
+                                                                fontSize: ".75rem",
+                                                            }}
                                                         >
                                                             <i
                                                                 className="bi bi-info-circle"
-                                                                style={{ marginRight: ".25rem" }}
+                                                                style={{
+                                                                    marginRight: ".25rem",
+                                                                }}
                                                             />
-                                                            Sets the CTA, tone, and default layout. Override the layout below.
+                                                            Sets the CTA, tone and
+                                                            default layout. Override
+                                                            the layout below.
                                                         </div>
                                                     )}
                                                 </div>
                                             )}
 
-                                            {/* Design / Style + aspect */}
+                                            {/* DESIGN / STYLE + ASPECT */}
+
                                             <div
                                                 className="row"
                                                 style={{
                                                     gap: ".5rem",
-                                                    marginBottom: ".55rem",
+                                                    marginBottom: ".7rem",
                                                     flexWrap: "wrap",
                                                 }}
                                             >
                                                 <select
                                                     value={imageStyle}
-                                                    onChange={(e) => setImageStyle(e.target.value)}
-                                                    style={{ flex: "1 1 180px", minWidth: 160 }}
+                                                    onChange={(e) =>
+                                                        setImageStyle(e.target.value)
+                                                    }
+                                                    style={{
+                                                        flex: "1 1 180px",
+                                                        minWidth: 160,
+                                                    }}
                                                 >
-                                                    {(imageKind === "flyer" ? FLYER_DESIGNS : PHOTO_STYLES).map(
-                                                        (s) => (
-                                                            <option key={s.id} value={s.id}>
-                                                                {s.label}
-                                                            </option>
-                                                        ),
-                                                    )}
+                                                    {(
+                                                        imageKind === "flyer"
+                                                            ? FLYER_DESIGNS
+                                                            : PHOTO_STYLES
+                                                    ).map((s) => (
+                                                        <option
+                                                            key={s.id}
+                                                            value={s.id}
+                                                        >
+                                                            {s.label}
+                                                        </option>
+                                                    ))}
                                                 </select>
 
                                                 <select
                                                     value={aspectRatio}
                                                     onChange={(e) =>
-                                                        setAspectRatio(e.target.value as AspectRatio)
+                                                        setAspectRatio(
+                                                            e.target.value as AspectRatio,
+                                                        )
                                                     }
-                                                    style={{ flex: "0 0 130px" }}
+                                                    style={{
+                                                        flex: "0 0 130px",
+                                                    }}
                                                 >
-                                                    <option value="portrait">Portrait</option>
-                                                    <option value="square">Square</option>
-                                                    <option value="landscape">Landscape</option>
+                                                    <option value="portrait">
+                                                        Portrait
+                                                    </option>
+                                                    <option value="square">
+                                                        Square
+                                                    </option>
+                                                    <option value="landscape">
+                                                        Landscape
+                                                    </option>
                                                 </select>
                                             </div>
+
+                                            {/* LOGO OPTION */}
 
                                             <label
                                                 className="small"
@@ -659,23 +1098,36 @@ export function ContentStudio() {
                                                     display: "inline-flex",
                                                     alignItems: "center",
                                                     gap: ".4rem",
-                                                    marginBottom: ".6rem",
+                                                    marginBottom: ".7rem",
                                                 }}
                                             >
                                                 <input
                                                     type="checkbox"
                                                     checked={addLogo}
-                                                    onChange={(e) => setAddLogo(e.target.checked)}
+                                                    onChange={(e) =>
+                                                        setAddLogo(e.target.checked)
+                                                    }
                                                 />
-                                                Add Healing Hearts logo &amp; brand bar
+                                                Add Healing Hearts logo and brand bar
                                             </label>
 
-                                            <div className="row" style={{ gap: ".5rem", flexWrap: "wrap" }}>
+                                            {/* GENERATE */}
+
+                                            <div
+                                                className="row"
+                                                style={{
+                                                    gap: ".5rem",
+                                                    flexWrap: "wrap",
+                                                }}
+                                            >
                                                 <button
                                                     type="button"
                                                     className="btn-sm"
                                                     onClick={generateImage}
-                                                    disabled={isBusy}
+                                                    disabled={
+                                                        isBusy ||
+                                                        !imageDescriptionValid
+                                                    }
                                                     style={{
                                                         display: "inline-flex",
                                                         alignItems: "center",
@@ -683,10 +1135,15 @@ export function ContentStudio() {
                                                     }}
                                                 >
                                                     <i
-                                                        className={`bi ${generating ? "bi-hourglass-split" : "bi-magic"
+                                                        className={`bi ${generating
+                                                                ? "bi-hourglass-split"
+                                                                : "bi-magic"
                                                             }`}
                                                     />
-                                                    {generating ? "Generating…" : `Generate ${imageKind}`}
+
+                                                    {generating
+                                                        ? "Generating…"
+                                                        : `Generate ${imageKind}`}
                                                 </button>
 
                                                 <button
@@ -701,7 +1158,8 @@ export function ContentStudio() {
                                                         gap: ".35rem",
                                                     }}
                                                 >
-                                                    <i className="bi bi-shuffle" /> Shuffle design
+                                                    <i className="bi bi-shuffle" />
+                                                    Shuffle design
                                                 </button>
                                             </div>
                                         </div>
@@ -710,16 +1168,35 @@ export function ContentStudio() {
                             )}
 
                             {instagramNeedsMedia && (
-                                <div className="small" style={{ color: "#dc2626", marginTop: ".4rem" }}>
-                                    <i className="bi bi-exclamation-triangle" style={{ marginRight: ".3rem" }} />
-                                    Instagram requires an image. Please upload or generate one to continue.
+                                <div
+                                    className="small"
+                                    style={{
+                                        color: "#dc2626",
+                                        marginTop: ".4rem",
+                                    }}
+                                >
+                                    <i
+                                        className="bi bi-exclamation-triangle"
+                                        style={{ marginRight: ".3rem" }}
+                                    />
+                                    Instagram requires an image. Please upload
+                                    or generate one to continue.
                                 </div>
                             )}
                         </div>
 
+                        {/* PLATFORMS */}
+
                         <div className="form-row">
                             <label>Platforms</label>
-                            <div className="row" style={{ flexWrap: "wrap", gap: ".5rem" }}>
+
+                            <div
+                                className="row"
+                                style={{
+                                    flexWrap: "wrap",
+                                    gap: ".5rem",
+                                }}
+                            >
                                 {["facebook", "instagram"].map((p) => (
                                     <PlatformToggle
                                         key={p}
@@ -727,7 +1204,9 @@ export function ContentStudio() {
                                         active={platforms.includes(p)}
                                         onToggle={() =>
                                             setPlatforms((cur) =>
-                                                cur.includes(p) ? cur.filter((x) => x !== p) : [...cur, p],
+                                                cur.includes(p)
+                                                    ? cur.filter((x) => x !== p)
+                                                    : [...cur, p],
                                             )
                                         }
                                     />
@@ -735,67 +1214,126 @@ export function ContentStudio() {
                             </div>
                         </div>
 
+                        {/* SCHEDULE */}
+
                         <div className="form-row">
                             <label>Schedule</label>
+
                             <input
                                 type="datetime-local"
                                 value={schedule}
-                                onChange={(e) => setSchedule(e.target.value)}
+                                onChange={(e) =>
+                                    setSchedule(e.target.value)
+                                }
                             />
-                            <div className="muted small" style={{ marginTop: ".25rem" }}>
-                                Leave blank to save as draft. Setting a time schedules the post for automatic
-                                publishing.
+
+                            <div
+                                className="muted small"
+                                style={{ marginTop: ".25rem" }}
+                            >
+                                Leave blank to save as draft. Setting a time
+                                schedules the post for automatic publishing.
                             </div>
                         </div>
 
                         <button
                             className="btn-primary"
                             disabled={!canSave}
-                            style={{ display: "inline-flex", alignItems: "center", gap: ".35rem" }}
+                            style={{
+                                display: "inline-flex",
+                                alignItems: "center",
+                                gap: ".35rem",
+                            }}
                         >
-                            <i className={`bi ${isBusy ? "bi-arrow-repeat ag-spin" : "bi-check2-circle"}`} />
-                            {isBusy ? "Processing media…" : schedule ? "Schedule post" : "Save draft"}
+                            <i
+                                className={`bi ${isBusy
+                                        ? "bi-arrow-repeat ag-spin"
+                                        : "bi-check2-circle"
+                                    }`}
+                            />
+
+                            {isBusy
+                                ? "Processing media…"
+                                : schedule
+                                    ? "Schedule post"
+                                    : "Save draft"}
                         </button>
                     </form>
                 </div>
 
+                {/* PREVIEW */}
+
                 <div className="card">
                     <div className="card-header">
-                        <CardTitle icon="bi-eye" color="#0891b2" soft="rgba(8,145,178,.12)">
+                        <CardTitle
+                            icon="bi-eye"
+                            color="#0891b2"
+                            soft="rgba(8,145,178,.12)"
+                        >
                             Preview
                         </CardTitle>
                     </div>
-                    <PostPreview platforms={platforms} content={content} mediaUrl={mediaUrl} />
+
+                    <PostPreview
+                        platforms={platforms}
+                        content={content}
+                        mediaUrl={mediaUrl}
+                    />
                 </div>
             </div>
 
+            {/* POSTS */}
+
             <div className="card mt-2">
                 <div className="card-header">
-                    <CardTitle icon="bi-file-earmark-post" color="#db2777" soft="rgba(219,39,119,.12)">
+                    <CardTitle
+                        icon="bi-file-earmark-post"
+                        color="#db2777"
+                        soft="rgba(219,39,119,.12)"
+                    >
                         Posts
                     </CardTitle>
-                    <span className="small muted">{posts.length} total</span>
+
+                    <span className="small muted">
+                        {posts.length} total
+                    </span>
                 </div>
 
                 {loading ? (
                     <Spinner />
                 ) : loadError ? (
-                    <div style={{ padding: "1.25rem 0", color: "#dc2626" }}>
+                    <div
+                        style={{
+                            padding: "1.25rem 0",
+                            color: "#dc2626",
+                        }}
+                    >
                         <div className="small">
-                            <i className="bi bi-exclamation-triangle" style={{ marginRight: ".35rem" }} />
+                            <i
+                                className="bi bi-exclamation-triangle"
+                                style={{ marginRight: ".35rem" }}
+                            />
                             Could not load posts: {loadError}
                         </div>
+
                         <button
                             type="button"
                             className="btn-sm"
                             onClick={() => load()}
                             style={{ marginTop: ".6rem" }}
                         >
-                            <i className="bi bi-arrow-clockwise" style={{ marginRight: ".3rem" }} /> Retry
+                            <i
+                                className="bi bi-arrow-clockwise"
+                                style={{ marginRight: ".3rem" }}
+                            />
+                            Retry
                         </button>
                     </div>
                 ) : posts.length === 0 ? (
-                    <div className="muted small" style={{ padding: "1.25rem 0" }}>
+                    <div
+                        className="muted small"
+                        style={{ padding: "1.25rem 0" }}
+                    >
                         No posts yet.
                     </div>
                 ) : (
@@ -809,28 +1347,54 @@ export function ContentStudio() {
                                     <th>When</th>
                                 </tr>
                             </thead>
+
                             <tbody>
                                 {posts.map((p) => (
                                     <tr key={p.id}>
                                         <td style={{ maxWidth: 320 }}>
-                                            <div style={{ display: "flex", alignItems: "center", gap: ".6rem" }}>
+                                            <div
+                                                style={{
+                                                    display: "flex",
+                                                    alignItems: "center",
+                                                    gap: ".6rem",
+                                                }}
+                                            >
                                                 {p.media_url ? (
-                                                    <img src={p.media_url} alt="" style={thumbImgStyle} />
+                                                    <img
+                                                        src={p.media_url}
+                                                        alt=""
+                                                        style={thumbImgStyle}
+                                                    />
                                                 ) : (
-                                                    <span style={thumbPlaceholderStyle}>
+                                                    <span
+                                                        style={
+                                                            thumbPlaceholderStyle
+                                                        }
+                                                    >
                                                         <i className="bi bi-image" />
                                                     </span>
                                                 )}
+
                                                 <span>
                                                     {p.content.slice(0, 80)}
-                                                    {p.content.length > 80 ? "…" : ""}
+                                                    {p.content.length > 80
+                                                        ? "…"
+                                                        : ""}
                                                 </span>
                                             </div>
                                         </td>
+
                                         <td>
-                                            <div className="row" style={{ gap: ".3rem", flexWrap: "wrap" }}>
+                                            <div
+                                                className="row"
+                                                style={{
+                                                    gap: ".3rem",
+                                                    flexWrap: "wrap",
+                                                }}
+                                            >
                                                 {p.platforms.map((x) => {
                                                     const m = platformMeta(x);
+
                                                     return (
                                                         <span
                                                             key={x}
@@ -844,40 +1408,61 @@ export function ContentStudio() {
                                                                 gap: ".25rem",
                                                             }}
                                                         >
-                                                            <i className={`bi ${m.icon}`} />
+                                                            <i
+                                                                className={`bi ${m.icon}`}
+                                                            />
                                                             {m.label}
                                                         </span>
                                                     );
                                                 })}
                                             </div>
                                         </td>
+
                                         <td>
                                             <StatusPill status={p.status} />
                                         </td>
+
                                         <td className="muted small">
                                             {p.published_at ? (
                                                 <span>
                                                     <i
                                                         className="bi bi-check-circle"
-                                                        style={{ color: "#059669", marginRight: ".3rem" }}
+                                                        style={{
+                                                            color: "#059669",
+                                                            marginRight: ".3rem",
+                                                        }}
                                                     />
-                                                    Published {new Date(p.published_at).toLocaleString()}
+                                                    Published{" "}
+                                                    {new Date(
+                                                        p.published_at,
+                                                    ).toLocaleString()}
                                                 </span>
                                             ) : p.scheduled_for ? (
                                                 <span>
                                                     <i
                                                         className="bi bi-clock"
-                                                        style={{ color: "#2563eb", marginRight: ".3rem" }}
+                                                        style={{
+                                                            color: "#2563eb",
+                                                            marginRight: ".3rem",
+                                                        }}
                                                     />
-                                                    Scheduled {new Date(p.scheduled_for).toLocaleString()}
+                                                    Scheduled{" "}
+                                                    {new Date(
+                                                        p.scheduled_for,
+                                                    ).toLocaleString()}
                                                 </span>
                                             ) : (
                                                 <span>
                                                     <i
                                                         className="bi bi-pencil"
-                                                        style={{ marginRight: ".3rem" }}
+                                                        style={{
+                                                            marginRight: ".3rem",
+                                                        }}
                                                     />
-                                                    Created {new Date(p.created_at).toLocaleDateString()}
+                                                    Created{" "}
+                                                    {new Date(
+                                                        p.created_at,
+                                                    ).toLocaleDateString()}
                                                 </span>
                                             )}
                                         </td>
@@ -905,28 +1490,44 @@ function PostPreview({
     content: string;
     mediaUrl?: string | null;
 }) {
-    const [tab, setTab] = useState<string>(platforms[0] ?? "facebook");
+    const [tab, setTab] = useState<string>(
+        platforms[0] ?? "facebook",
+    );
 
     useEffect(() => {
-        if (!platforms.includes(tab)) setTab(platforms[0] ?? "facebook");
+        if (!platforms.includes(tab)) {
+            setTab(platforms[0] ?? "facebook");
+        }
     }, [platforms, tab]);
 
-    if (platforms.length === 0)
+    if (platforms.length === 0) {
         return (
-            <div className="muted small" style={{ padding: "1.25rem 0" }}>
+            <div
+                className="muted small"
+                style={{ padding: "1.25rem 0" }}
+            >
                 Select a platform to see a preview.
             </div>
         );
+    }
 
     const active = platforms.includes(tab) ? tab : platforms[0];
 
     return (
         <div>
             {platforms.length > 1 && (
-                <div className="row" style={{ gap: ".5rem", marginBottom: ".85rem", flexWrap: "wrap" }}>
+                <div
+                    className="row"
+                    style={{
+                        gap: ".5rem",
+                        marginBottom: ".85rem",
+                        flexWrap: "wrap",
+                    }}
+                >
                     {platforms.map((p) => {
                         const m = platformMeta(p);
                         const isActive = p === active;
+
                         return (
                             <button
                                 key={p}
@@ -938,9 +1539,14 @@ function PostPreview({
                                     gap: ".35rem",
                                     padding: ".35rem .75rem",
                                     borderRadius: 999,
-                                    border: `1px solid ${isActive ? m.color : "var(--line)"}`,
-                                    background: isActive ? m.soft : "transparent",
-                                    color: isActive ? m.color : "inherit",
+                                    border: `1px solid ${isActive ? m.color : "var(--line)"
+                                        }`,
+                                    background: isActive
+                                        ? m.soft
+                                        : "transparent",
+                                    color: isActive
+                                        ? m.color
+                                        : "inherit",
                                     fontWeight: 600,
                                     fontSize: ".8rem",
                                     cursor: "pointer",
@@ -954,32 +1560,61 @@ function PostPreview({
                     })}
                 </div>
             )}
+
             {active === "instagram" ? (
-                <InstagramPreview content={content} mediaUrl={mediaUrl} />
+                <InstagramPreview
+                    content={content}
+                    mediaUrl={mediaUrl}
+                />
             ) : (
-                <FacebookPreview content={content} mediaUrl={mediaUrl} />
+                <FacebookPreview
+                    content={content}
+                    mediaUrl={mediaUrl}
+                />
             )}
         </div>
     );
 }
 
-function FacebookPreview({ content, mediaUrl }: { content: string; mediaUrl?: string | null }) {
+function FacebookPreview({
+    content,
+    mediaUrl,
+}: {
+    content: string;
+    mediaUrl?: string | null;
+}) {
     return (
         <div style={previewFrame}>
             <div style={previewHeader}>
                 <div style={avatarFb}>Y</div>
+
                 <div>
-                    <div style={{ fontWeight: 600, fontSize: ".85rem" }}>Your Page</div>
-                    <div className="muted small">Just now · 🌐</div>
+                    <div
+                        style={{
+                            fontWeight: 600,
+                            fontSize: ".85rem",
+                        }}
+                    >
+                        Your Page
+                    </div>
+
+                    <div className="muted small">
+                        Just now · 🌐
+                    </div>
                 </div>
             </div>
+
             {content ? (
                 <p style={captionText}>{content}</p>
             ) : (
-                <p className="muted small" style={{ margin: ".25rem .75rem .75rem" }}>
+                <p
+                    className="muted small"
+                    style={{ margin: ".25rem .75rem .75rem" }}
+                >
                     Your caption will appear here…
                 </p>
             )}
+
             {mediaUrl && (
                 <img
                     src={mediaUrl}
@@ -992,17 +1627,29 @@ function FacebookPreview({ content, mediaUrl }: { content: string; mediaUrl?: st
                     }}
                 />
             )}
+
             <div style={fbActionBar}>
                 <span>
-                    <i className="bi bi-hand-thumbs-up" style={{ marginRight: ".3rem" }} />
+                    <i
+                        className="bi bi-hand-thumbs-up"
+                        style={{ marginRight: ".3rem" }}
+                    />
                     Like
                 </span>
+
                 <span>
-                    <i className="bi bi-chat" style={{ marginRight: ".3rem" }} />
+                    <i
+                        className="bi bi-chat"
+                        style={{ marginRight: ".3rem" }}
+                    />
                     Comment
                 </span>
+
                 <span>
-                    <i className="bi bi-share" style={{ marginRight: ".3rem" }} />
+                    <i
+                        className="bi bi-share"
+                        style={{ marginRight: ".3rem" }}
+                    />
                     Share
                 </span>
             </div>
@@ -1010,18 +1657,38 @@ function FacebookPreview({ content, mediaUrl }: { content: string; mediaUrl?: st
     );
 }
 
-function InstagramPreview({ content, mediaUrl }: { content: string; mediaUrl?: string | null }) {
+function InstagramPreview({
+    content,
+    mediaUrl,
+}: {
+    content: string;
+    mediaUrl?: string | null;
+}) {
     return (
         <div style={previewFrame}>
             <div style={previewHeader}>
                 <div style={avatarIg}>Y</div>
-                <div style={{ fontWeight: 600, fontSize: ".85rem" }}>yourpage</div>
+
+                <div
+                    style={{
+                        fontWeight: 600,
+                        fontSize: ".85rem",
+                    }}
+                >
+                    yourpage
+                </div>
             </div>
+
             {mediaUrl ? (
                 <img
                     src={mediaUrl}
                     alt=""
-                    style={{ display: "block", width: "100%", aspectRatio: "1 / 1", objectFit: "cover" }}
+                    style={{
+                        display: "block",
+                        width: "100%",
+                        aspectRatio: "1 / 1",
+                        objectFit: "cover",
+                    }}
                 />
             ) : (
                 <div
@@ -1036,10 +1703,14 @@ function InstagramPreview({ content, mediaUrl }: { content: string; mediaUrl?: s
                         fontSize: ".8rem",
                     }}
                 >
-                    <i className="bi bi-image" style={{ marginRight: ".35rem" }} />
+                    <i
+                        className="bi bi-image"
+                        style={{ marginRight: ".35rem" }}
+                    />
                     Image required for Instagram
                 </div>
             )}
+
             <div style={igActionBar}>
                 <i className="bi bi-heart" />
                 <i className="bi bi-chat" />
@@ -1047,13 +1718,24 @@ function InstagramPreview({ content, mediaUrl }: { content: string; mediaUrl?: s
                 <span style={{ flex: 1 }} />
                 <i className="bi bi-bookmark" />
             </div>
-            <div style={{ padding: ".25rem .75rem .75rem", fontSize: ".85rem" }}>
+
+            <div
+                style={{
+                    padding: ".25rem .75rem .75rem",
+                    fontSize: ".85rem",
+                }}
+            >
                 {content ? (
                     <>
-                        <strong>yourpage</strong> <span style={{ whiteSpace: "pre-wrap" }}>{content}</span>
+                        <strong>yourpage</strong>{" "}
+                        <span style={{ whiteSpace: "pre-wrap" }}>
+                            {content}
+                        </span>
                     </>
                 ) : (
-                    <span className="muted small">Caption…</span>
+                    <span className="muted small">
+                        Caption…
+                    </span>
                 )}
             </div>
         </div>
@@ -1071,6 +1753,7 @@ const aiThemeBox: CSSProperties = {
     padding: ".85rem .95rem",
     marginBottom: "1.25rem",
 };
+
 const aiImageBox: CSSProperties = {
     marginTop: ".75rem",
     padding: ".75rem .85rem",
@@ -1078,6 +1761,7 @@ const aiImageBox: CSSProperties = {
     border: "1px solid rgba(8,145,178,.18)",
     borderRadius: 12,
 };
+
 const mediaWarningBox: CSSProperties = {
     marginBottom: ".6rem",
     padding: ".6rem .8rem",
@@ -1088,6 +1772,7 @@ const mediaWarningBox: CSSProperties = {
     fontSize: ".8rem",
     lineHeight: 1.5,
 };
+
 const uploadBtn: CSSProperties = {
     display: "inline-flex",
     alignItems: "center",
@@ -1099,18 +1784,21 @@ const uploadBtn: CSSProperties = {
     fontSize: ".85rem",
     fontWeight: 600,
 };
+
 const mediaPreviewWrapper: CSSProperties = {
     position: "relative",
     borderRadius: 12,
     overflow: "hidden",
     border: "1px solid var(--line)",
 };
+
 const mediaPreviewImg: CSSProperties = {
     width: "100%",
     display: "block",
     maxHeight: 320,
     objectFit: "cover",
 };
+
 const mediaRemoveBtn: CSSProperties = {
     position: "absolute",
     top: 8,
@@ -1123,6 +1811,7 @@ const mediaRemoveBtn: CSSProperties = {
     cursor: "pointer",
     fontSize: ".8rem",
 };
+
 const previewFrame: CSSProperties = {
     border: "1px solid var(--line)",
     borderRadius: 12,
@@ -1130,12 +1819,14 @@ const previewFrame: CSSProperties = {
     overflow: "hidden",
     boxShadow: "0 1px 2px rgba(0,0,0,.04)",
 };
+
 const previewHeader: CSSProperties = {
     display: "flex",
     alignItems: "center",
     gap: ".5rem",
     padding: ".65rem .75rem",
 };
+
 const avatarFb: CSSProperties = {
     width: 32,
     height: 32,
@@ -1149,6 +1840,7 @@ const avatarFb: CSSProperties = {
     fontSize: ".8rem",
     flexShrink: 0,
 };
+
 const avatarIg: CSSProperties = {
     width: 32,
     height: 32,
@@ -1162,7 +1854,13 @@ const avatarIg: CSSProperties = {
     fontSize: ".8rem",
     flexShrink: 0,
 };
-const captionText: CSSProperties = { whiteSpace: "pre-wrap", margin: ".25rem .75rem .75rem", fontSize: ".9rem" };
+
+const captionText: CSSProperties = {
+    whiteSpace: "pre-wrap",
+    margin: ".25rem .75rem .75rem",
+    fontSize: ".9rem",
+};
+
 const fbActionBar: CSSProperties = {
     display: "flex",
     justifyContent: "space-around",
@@ -1170,6 +1868,7 @@ const fbActionBar: CSSProperties = {
     borderTop: "1px solid var(--line)",
     fontSize: ".85rem",
 };
+
 const igActionBar: CSSProperties = {
     display: "flex",
     alignItems: "center",
@@ -1178,6 +1877,7 @@ const igActionBar: CSSProperties = {
     borderTop: "1px solid var(--line)",
     fontSize: "1rem",
 };
+
 const thumbImgStyle: CSSProperties = {
     width: 40,
     height: 40,
@@ -1186,6 +1886,7 @@ const thumbImgStyle: CSSProperties = {
     border: "1px solid var(--line)",
     flexShrink: 0,
 };
+
 const thumbPlaceholderStyle: CSSProperties = {
     width: 40,
     height: 40,

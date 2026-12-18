@@ -10,8 +10,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
 const OPENAI_API_KEY = process.env.OPENAI_API_KEY || "";
 const OPENAI_BASE = process.env.OPENAI_BASE_URL || "https://api.openai.com/v1";
-const IMAGE_MODEL =
-    process.env.OPENAI_IMAGE_MODEL || "gpt-image-2.6-sunburst";
+const IMAGE_MODEL = process.env.OPENAI_IMAGE_MODEL || "gpt-image-2.6-sunburst";
 const TEXT_MODEL = process.env.OPENAI_MODEL || "gpt-6.3-astra";
 const BUCKET = process.env.MEDIA_BUCKET || "media";
 
@@ -750,7 +749,6 @@ INSTRUCTIONS:
             },
             body: JSON.stringify({
                 model: TEXT_MODEL,
-                temperature: 0.85,
                 text: { format: { type: "json_object" } },
                 store: false,
                 input: [
@@ -1314,22 +1312,76 @@ Produce ONE photograph only, with absolutely no generated text or branding.`,
 // OPENAI IMAGE CALL
 // ─────────────────────────────────────────────────────────────────────────────
 
+/**
+ * Retry transient network failures and temporary upstream errors. ECONNRESET
+ * is commonly transient, so a single dropped TLS connection should not fail
+ * the whole flyer-generation request immediately.
+ */
+async function fetchWithRetry(
+    url: string,
+    init: RequestInit,
+    attempts = 3,
+): Promise<Response> {
+    const retryableStatuses = new Set([408, 425, 429, 500, 502, 503, 504]);
+    let lastError: unknown;
+
+    for (let attempt = 1; attempt <= attempts; attempt++) {
+        try {
+            const response = await fetch(url, init);
+            if (!retryableStatuses.has(response.status) || attempt === attempts) {
+                return response;
+            }
+            lastError = new Error(`Temporary upstream response: HTTP ${response.status}`);
+        } catch (error) {
+            lastError = error;
+            if (attempt === attempts) break;
+        }
+
+        const delayMs = 700 * attempt;
+        console.warn(`[AI-IMAGE] Temporary request failure; retrying (${attempt}/${attempts}) in ${delayMs}ms`);
+        await new Promise((resolve) => setTimeout(resolve, delayMs));
+    }
+
+    const detail = lastError instanceof Error ? lastError.message : String(lastError);
+    throw new Error(`OpenAI image request failed after ${attempts} attempts: ${detail}`, {
+        cause: lastError,
+    });
+}
+
 async function callOpenAI(body: Record<string, unknown>): Promise<Buffer> {
-    const res = await fetch(`${OPENAI_BASE}/images/generations`, {
+    const res = await fetchWithRetry(`${OPENAI_BASE}/images/generations`, {
         method: "POST",
-        headers: { "content-type": "application/json", authorization: `Bearer ${OPENAI_API_KEY}` },
+        headers: {
+            "content-type": "application/json",
+            authorization: `Bearer ${OPENAI_API_KEY}`,
+        },
         body: JSON.stringify(body),
     });
-    const data: any = await res.json().catch(() => ({}));
-    if (!res.ok || data?.error) throw new Error(data?.error?.message || `Image generation failed (${res.status})`);
+
+    const responseText = await res.text();
+    let data: any = {};
+    try {
+        data = responseText ? JSON.parse(responseText) : {};
+    } catch {
+        throw new Error(`Image generation returned invalid JSON (HTTP ${res.status}): ${responseText.slice(0, 500)}`);
+    }
+
+    if (!res.ok || data?.error) {
+        throw new Error(data?.error?.message || `Image generation failed (${res.status})`);
+    }
+
     const item = data?.data?.[0];
     if (!item) throw new Error("Image generation returned no data");
     if (item.b64_json) return Buffer.from(item.b64_json, "base64");
+
     if (item.url) {
-        const r = await fetch(item.url);
-        if (!r.ok) throw new Error(`Failed to fetch generated image (${r.status})`);
-        return Buffer.from(await r.arrayBuffer());
+        const imageResponse = await fetchWithRetry(item.url, { method: "GET" });
+        if (!imageResponse.ok) {
+            throw new Error(`Failed to fetch generated image (${imageResponse.status})`);
+        }
+        return Buffer.from(await imageResponse.arrayBuffer());
     }
+
     throw new Error("Image generation returned neither b64_json nor url");
 }
 
@@ -1513,7 +1565,6 @@ export async function regenerateFlyerElement(
         headers: { "content-type": "application/json", authorization: `Bearer ${OPENAI_API_KEY}` },
         body: JSON.stringify({
             model: TEXT_MODEL,
-            temperature: 0.95,
             text: { format: { type: "json_object" } },
             store: false,
             input: [
