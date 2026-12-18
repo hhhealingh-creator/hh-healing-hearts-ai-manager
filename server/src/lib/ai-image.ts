@@ -10,9 +10,32 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
 const OPENAI_API_KEY = process.env.OPENAI_API_KEY || "";
 const OPENAI_BASE = process.env.OPENAI_BASE_URL || "https://api.openai.com/v1";
-const IMAGE_MODEL = process.env.OPENAI_IMAGE_MODEL || "gpt-image-2.5-flare";
-const TEXT_MODEL = process.env.OPENAI_MODEL || "gpt-4o-mini";
+const IMAGE_MODEL =
+    process.env.OPENAI_IMAGE_MODEL || "gpt-image-2.6-sunburst";
+const TEXT_MODEL = process.env.OPENAI_MODEL || "gpt-6.3-astra";
 const BUCKET = process.env.MEDIA_BUCKET || "media";
+
+/**
+ * Extract text from a Responses API result. The SDK exposes output_text, while
+ * raw REST responses expose the text inside output[].content[].text. Supporting
+ * both keeps this helper safe if the transport changes later.
+ */
+function extractResponseText(data: any): string {
+    if (typeof data?.output_text === "string" && data.output_text.trim()) {
+        return data.output_text.trim();
+    }
+
+    const parts: string[] = [];
+    for (const item of data?.output ?? []) {
+        if (item?.type !== "message" || !Array.isArray(item.content)) continue;
+        for (const content of item.content) {
+            if (content?.type === "output_text" && typeof content.text === "string") {
+                parts.push(content.text);
+            }
+        }
+    }
+    return parts.join("\n").trim();
+}
 
 // Bumped from 0.15 → 0.16 to give the larger logo breathing room.
 const FOOTER_FRACTION = 0.16;
@@ -719,7 +742,7 @@ INSTRUCTIONS:
 - Do not invent names, dates, locations, statistics, contact details, or organizational claims.
 - If essential information is missing, avoid making assumptions or presenting invented details as facts.
 - Keep the copy concise, natural, engaging, and suitable for a visual flyer.`; try {
-        const res = await fetch(`${OPENAI_BASE}/chat/completions`, {
+        const res = await fetch(`${OPENAI_BASE}/responses`, {
             method: "POST",
             headers: {
                 "content-type": "application/json",
@@ -728,10 +751,9 @@ INSTRUCTIONS:
             body: JSON.stringify({
                 model: TEXT_MODEL,
                 temperature: 0.85,
-                presence_penalty: 0.65,
-                frequency_penalty: 0.45,
-                response_format: { type: "json_object" },
-                messages: [
+                text: { format: { type: "json_object" } },
+                store: false,
+                input: [
                     {
                         role: "system",
                         content:
@@ -885,8 +907,11 @@ Return ONLY the JSON object.`,
                 ],
             }),
         });
-        const data: any = await res.json();
-        const text = data?.choices?.[0]?.message?.content?.trim();
+        const data: any = await res.json().catch(() => ({}));
+        if (!res.ok || data?.error) {
+            throw new Error(data?.error?.message || `OpenAI text generation failed (${res.status})`);
+        }
+        const text = extractResponseText(data);
         if (!text) {
             const source = captionClean || prompt.trim();
             return {
@@ -1483,16 +1508,15 @@ export async function regenerateFlyerElement(
         tagline: `exactly "${BRAND.tagline}"`,
     };
 
-    const res = await fetch(`${OPENAI_BASE}/chat/completions`, {
+    const res = await fetch(`${OPENAI_BASE}/responses`, {
         method: "POST",
         headers: { "content-type": "application/json", authorization: `Bearer ${OPENAI_API_KEY}` },
         body: JSON.stringify({
             model: TEXT_MODEL,
             temperature: 0.95,
-            presence_penalty: 0.6,
-            frequency_penalty: 0.4,
-            response_format: { type: "json_object" },
-            messages: [
+            text: { format: { type: "json_object" } },
+            store: false,
+            input: [
                 {
                     role: "system",
                     content:
@@ -1576,7 +1600,10 @@ ${HUMAN_COPY_RULES}`,
     });
 
     const data: any = await res.json().catch(() => ({}));
-    const text = data?.choices?.[0]?.message?.content?.trim();
+    if (!res.ok || data?.error) {
+        throw new Error(data?.error?.message || `OpenAI element regeneration failed (${res.status})`);
+    }
+    const text = extractResponseText(data);
     if (!text) throw new Error("Element regeneration returned empty response");
     const parsed = JSON.parse(text);
     return String(parsed[element] ?? "").trim();
