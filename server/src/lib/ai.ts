@@ -1,17 +1,51 @@
+
 import OpenAI from "openai";
-import type { ChatCompletionMessageParam } from "openai/resources/chat/completions";
+
+// ============================================================================
+// OPENAI CONFIGURATION
+// ============================================================================
 
 const OPENAI_API_KEY = process.env.OPENAI_API_KEY;
-const OPENAI_MODEL = process.env.OPENAI_MODEL || "gpt-4o-mini";
+
+const OPENAI_MODEL =
+    process.env.OPENAI_MODEL || "gpt-6.2-sol";
+
+const OPENAI_FALLBACK_MODEL =
+    process.env.OPENAI_FALLBACK_MODEL || "gpt-6-luna";
+
 const OPENAI_BASE_URL = process.env.OPENAI_BASE_URL;
 
+const OPENAI_REASONING_EFFORT =
+    process.env.OPENAI_REASONING_EFFORT || "low";
+
+const OPENAI_TIMEOUT = Number(
+    process.env.OPENAI_TIMEOUT || 60000
+);
+
+const OPENAI_MAX_RETRIES = Number(
+    process.env.OPENAI_MAX_RETRIES || 2
+);
+
+// ============================================================================
+// OPENAI CLIENT
+// ============================================================================
+
 let client: OpenAI | null = null;
+
 if (OPENAI_API_KEY) {
     client = new OpenAI({
         apiKey: OPENAI_API_KEY,
-        ...(OPENAI_BASE_URL ? { baseURL: OPENAI_BASE_URL } : {}),
+        ...(OPENAI_BASE_URL
+            ? { baseURL: OPENAI_BASE_URL }
+            : {}),
+        timeout: OPENAI_TIMEOUT,
+        maxRetries: OPENAI_MAX_RETRIES,
     });
 }
+
+// ============================================================================
+// STATUS
+// ============================================================================
 
 export function aiEnabled(): boolean {
     return client !== null;
@@ -21,87 +55,247 @@ export function aiModel(): string | null {
     return aiEnabled() ? OPENAI_MODEL : null;
 }
 
-// ─────────────────────────────────────────────────────────────────────────────
-// HUMAN COPY RULES — shared across draft / reply / insight prompts
-// ─────────────────────────────────────────────────────────────────────────────
+export function aiFallbackModel(): string | null {
+    return aiEnabled() ? OPENAI_FALLBACK_MODEL : null;
+}
+
+// ============================================================================
+// TYPES
+// ============================================================================
+
+type PromptMessage = {
+    role: "system" | "user";
+    content: string;
+};
+
+// ============================================================================
+// HUMAN COPY RULES
+// Shared across draft / reply / insight prompts
+// ============================================================================
 
 const HUMAN_COPY_RULES = [
     "HUMAN COPY RULES (STRICT):",
     "- Write like a real person, not a marketing bot or corporate brochure.",
-    "- Use natural contractions where appropriate (\"we're\", \"you'll\", \"it's\", \"don't\").",
-    "- Vary sentence length, rhythm, and paragraph structure. Mix short, direct statements with longer, conversational sentences.",
-    "- Avoid repetitive sentence openings, predictable transitions, and formulaic three-part lists.",
-    "- Include at least ONE concrete, relevant detail (a place, time, number, example, or first name) when the source material provides one. Never invent details to satisfy this rule.",
-    "- Be specific rather than vague. Replace generic claims with meaningful examples or facts.",
-    "- Sound natural, confident, and conversational. Don't try too hard to sound clever, emotional, or persuasive.",
+    "- Use natural contractions where appropriate (we're, you'll, it's, don't).",
+    "- Vary sentence length, rhythm, and paragraph structure.",
+    "- Mix short, direct statements with longer conversational sentences.",
+    "- Avoid repetitive sentence openings and predictable transitions.",
+    "- Include at least ONE concrete, relevant detail when source material provides one.",
+    "- Never invent details to satisfy this rule.",
+    "- Be specific rather than vague.",
+    "- Sound natural, confident, and conversational.",
     "- Avoid exaggerated claims, unnecessary adjectives, corporate jargon, and artificial enthusiasm.",
     "- Never invent personal experiences, testimonials, quotes, statistics, or stories.",
     "- Don't repeat the same point using different words just to increase length.",
 
     "BANNED PHRASES:",
-    "- Never use: \"join us\", \"together we can\", \"make a difference\", \"empower\", \"elevate\", \"unlock\", \"delve\", \"in today's world\", \"it's not just X, it's Y\", \"we believe\", \"at the heart of\", \"be part of the change\", \"fuel the mission\", \"champion the cause\".",
+    "- Never use: join us, together we can, make a difference, empower, elevate, unlock, delve, in today's world, it's not just X, it's Y, we believe, at the heart of, be part of the change, fuel the mission, champion the cause.",
 
     "FORMATTING RULES:",
     "- No excessive em dashes.",
     "- No hashtag-stuffed sentences.",
     "- No emojis unless the original input includes them or explicitly requests them.",
     "- Avoid unnecessary headings and bullet points.",
-    "- Never open with \"As\" or \"When it comes to\".",
-    "- Never close with \"Together, …\".",
-    "- Avoid generic introductions and predictable concluding paragraphs.",
+    "- Never open with As or When it comes to.",
+    "- Never close with Together, ...",
 
     "FINAL QUALITY CHECK:",
     "- Before submitting, check that the writing sounds natural when read aloud.",
-    "- Remove anything that feels robotic, repetitive, exaggerated, unnecessarily promotional, or artificially polished.",
+    "- Remove anything robotic, repetitive, exaggerated, or artificially polished.",
     "- Preserve the original meaning, facts, and intent."
 ].join("\n");
 
-async function chat(messages: ChatCompletionMessageParam[], maxTokens = 512): Promise<string> {
-    if (!client) throw new Error("OpenAI is not configured");
-    const res = await client.chat.completions.create({
-        model: OPENAI_MODEL,
-        messages,
-        max_tokens: maxTokens,
-        temperature: 0.7,
+// ============================================================================
+// ERROR HANDLING
+// ============================================================================
+
+function getErrorMessage(error: unknown): string {
+    if (error instanceof Error) {
+        return error.message;
+    }
+
+    return "Unknown OpenAI API error";
+}
+
+function getErrorStatus(error: unknown): number | undefined {
+    if (
+        typeof error === "object" &&
+        error !== null &&
+        "status" in error &&
+        typeof error.status === "number"
+    ) {
+        return error.status;
+    }
+
+    return undefined;
+}
+
+// ============================================================================
+// CORE AI GENERATION ENGINE
+// Uses the OpenAI Responses API
+// ============================================================================
+
+async function generateWithModel(
+    model: string,
+    messages: PromptMessage[],
+    maxTokens = 512
+): Promise<string> {
+    if (!client) {
+        throw new Error(
+            "OpenAI is not configured. Check OPENAI_API_KEY."
+        );
+    }
+
+    const response = await client.responses.create({
+        model,
+        input: messages,
+        max_output_tokens: maxTokens,
+        reasoning: {
+            effort: OPENAI_REASONING_EFFORT as
+                "low" | "medium" | "high" | "minimal" | "none" | "xhigh",
+        },
+        store: false,
     });
-    return res.choices[0]?.message?.content?.trim() || "";
+
+    const output = response.output_text?.trim();
+
+    if (!output) {
+        throw new Error(
+            `OpenAI returned an empty response using model ${model}.`
+        );
+    }
+
+    return output;
 }
 
-export async function draftPost(theme: string, tone?: string): Promise<string> {
-    return chat([
-        {
-            role: "system",
-            content:
-                "You are a professional social media copywriter for a non-profit organization called HH Healing Hearts Inc. " +
-                "Write warm, hopeful, authentic, and concise social media posts that sound naturally human, not AI-generated or overly promotional. " +
-                "Use natural contractions where appropriate and vary sentence length, rhythm, and paragraph structure. " +
-                "Avoid repetitive sentence openings, predictable transitions, corporate jargon, exaggerated claims, and artificial enthusiasm. " +
-                "Use specific, meaningful details when provided in the source material. Never invent names, places, statistics, testimonials, events, or personal experiences. " +
-                "Use the organization name 'HH Healing Hearts Inc.' exactly as written. " +
-                "Include 2-4 relevant hashtags that fit the post naturally. " +
-                "Do not use emojis unless they appear in the original input or are explicitly requested. " +
-                "Avoid excessive em dashes and generic motivational language. " +
-                "Never use phrases such as 'join us', 'together we can', 'make a difference', 'empower', 'elevate', 'unlock', 'delve', 'in today's world', 'we believe', 'at the heart of', 'be part of the change', 'fuel the mission', or 'champion the cause'. " +
-                "Never begin with 'As' or 'When it comes to'. Never end with 'Together, ...'. " +
-                "Preserve the original message, facts, and intent. " +
-                "Before responding, check that the post sounds natural when read aloud and remove anything robotic, repetitive, or unnecessarily promotional. " +
-                "Return only the final social media post copy, without explanations, introductions, or commentary.\n" +
-                HUMAN_COPY_RULES,
-        },
-        {
-            role: "user",
-            content: `Draft a social media post about: ${theme}\nTone: ${tone || "warm and hopeful"}`,
-        },
-    ]);
+// ============================================================================
+// MAIN AI CHAT FUNCTION
+// Includes automatic fallback model handling
+// ============================================================================
+
+async function chat(
+    messages: PromptMessage[],
+    maxTokens = 512
+): Promise<string> {
+    if (!client) {
+        throw new Error(
+            "OpenAI is not configured. Add OPENAI_API_KEY to your environment."
+        );
+    }
+
+    try {
+        return await generateWithModel(
+            OPENAI_MODEL,
+            messages,
+            maxTokens
+        );
+    } catch (primaryError) {
+        const status = getErrorStatus(primaryError);
+
+        // Do not retry authentication or permission failures.
+        if (status === 401 || status === 403) {
+            console.error(
+                "OpenAI authentication/permission error:",
+                getErrorMessage(primaryError)
+            );
+
+            throw new Error(
+                "OpenAI authentication failed. Check your API key and project permissions."
+            );
+        }
+
+        // Do not silently use another model for ordinary input errors.
+        if (
+            status === 400 ||
+            OPENAI_FALLBACK_MODEL === OPENAI_MODEL ||
+            !OPENAI_FALLBACK_MODEL
+        ) {
+            console.error(
+                "OpenAI primary model failed:",
+                getErrorMessage(primaryError)
+            );
+
+            throw new Error(
+                `AI generation failed: ${getErrorMessage(primaryError)}`
+            );
+        }
+
+        console.warn(
+            `Primary model ${OPENAI_MODEL} failed. Trying fallback model ${OPENAI_FALLBACK_MODEL}.`,
+            getErrorMessage(primaryError)
+        );
+
+        try {
+            return await generateWithModel(
+                OPENAI_FALLBACK_MODEL,
+                messages,
+                maxTokens
+            );
+        } catch (fallbackError) {
+            console.error(
+                "OpenAI fallback model also failed:",
+                getErrorMessage(fallbackError)
+            );
+
+            throw new Error(
+                `AI generation failed. Primary: ${getErrorMessage(primaryError)}. Fallback: ${getErrorMessage(fallbackError)}`
+            );
+        }
+    }
 }
 
-export async function draftReply(message: string, category: string): Promise<string> {
+// ============================================================================
+// SOCIAL MEDIA POST GENERATION
+// ============================================================================
+
+export async function draftPost(
+    theme: string,
+    tone?: string
+): Promise<string> {
     return chat(
         [
             {
                 role: "system",
                 content:
+                    "You are a professional social media copywriter for a non-profit organization called HH Healing Hearts Inc. " +
+                    "Write warm, hopeful, authentic, and concise social media posts that sound naturally human, not AI-generated or overly promotional. " +
+                    "Use natural contractions where appropriate and vary sentence length, rhythm, and paragraph structure. " +
+                    "Avoid repetitive sentence openings, predictable transitions, corporate jargon, exaggerated claims, and artificial enthusiasm. " +
+                    "Use specific, meaningful details when provided in the source material. Never invent names, places, statistics, testimonials, events, or personal experiences. " +
+                    "Use the organization name 'HH Healing Hearts Inc.' exactly as written. " +
+                    "Include 2-4 relevant hashtags that fit the post naturally. " +
+                    "Do not use emojis unless they appear in the original input or are explicitly requested. " +
+                    "Avoid excessive em dashes and generic motivational language. " +
+                    "Never use phrases such as 'join us', 'together we can', 'make a difference', 'empower', 'elevate', 'unlock', 'delve', 'in today's world', 'we believe', 'at the heart of', 'be part of the change', 'fuel the mission', or 'champion the cause'. " +
+                    "Never begin with 'As' or 'When it comes to'. Never end with 'Together, ...'. " +
+                    "Preserve the original message, facts, and intent. " +
+                    "Before responding, check that the post sounds natural when read aloud and remove anything robotic, repetitive, or unnecessarily promotional. " +
+                    "Return only the final social media post copy, without explanations, introductions, or commentary.\n" +
+                    HUMAN_COPY_RULES,
+            },
+            {
+                role: "user",
+                content:
+                    `Draft a social media post about: ${theme}\nTone: ${tone || "warm and hopeful"}`,
+            },
+        ],
+        512
+    );
+}
 
+// ============================================================================
+// SOCIAL MEDIA COMMENT REPLIES
+// ============================================================================
+
+export async function draftReply(
+    message: string,
+    category: string
+): Promise<string> {
+    return chat(
+        [
+            {
+                role: "system",
+                content:
                     "You are a professional community manager for a non-profit organization called HH Healing Hearts Inc. " +
                     "Respond to social media comments warmly, naturally, briefly, and professionally. " +
                     "Sound like a real, thoughtful person rather than an automated chatbot. " +
@@ -123,12 +317,17 @@ export async function draftReply(message: string, category: string): Promise<str
             },
             {
                 role: "user",
-                content: `Comment category: ${category}\nComment: ${message}\n\nWrite a short reply.`,
+                content:
+                    `Comment category: ${category}\nComment: ${message}\n\nWrite a short reply.`,
             },
         ],
-        256,
+        256
     );
 }
+
+// ============================================================================
+// SOCIAL MEDIA ANALYTICS INSIGHTS
+// ============================================================================
 
 export async function analyticsInsight(input: {
     posts: unknown[];
@@ -139,7 +338,6 @@ export async function analyticsInsight(input: {
             {
                 role: "system",
                 content:
-
                     "You are a professional social media analyst for a non-profit organization called HH Healing Hearts Inc. " +
                     "Analyze social media performance, audience engagement, content effectiveness, and growth opportunities. " +
                     "Provide practical, data-driven insights that help the organization improve its social media presence and community engagement. " +
@@ -161,9 +359,10 @@ export async function analyticsInsight(input: {
             },
             {
                 role: "user",
-                content: `Analyze this data and give actionable insights:\n${JSON.stringify(input)}`,
+                content:
+                    `Analyze this data and give actionable insights:\n${JSON.stringify(input)}`,
             },
         ],
-        512,
+        1024
     );
 }
