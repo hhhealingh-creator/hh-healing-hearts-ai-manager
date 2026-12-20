@@ -187,6 +187,8 @@ mediaRouter.post(
             mood,
             style,
             quality,
+            addLogo = true,
+            logoPosition = "left",
         }: {
             prompt?: string;
             kind?: "photo" | "flyer";
@@ -197,6 +199,8 @@ mediaRouter.post(
             mood?: ImageMood;
             style?: string;
             quality?: "low" | "medium" | "high";
+            addLogo?: boolean;
+            logoPosition?: "left";
         } = req.body ?? {};
 
         if (!imageGenEnabled()) {
@@ -227,7 +231,8 @@ mediaRouter.post(
                 purpose,
                 mood,
                 quality: quality ?? (kind === "flyer" ? "high" : "medium"),
-                addLogo: true, // official logo is always composited (never drawn by the model)
+                addLogo: addLogo !== false,
+                logoPosition,
             });
 
             return res.json({
