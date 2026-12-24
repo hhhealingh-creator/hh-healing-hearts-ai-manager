@@ -1,4 +1,3 @@
-
 import { FormEvent, useEffect, useState } from "react";
 import { api } from "../lib/api";
 import { useToast } from "../components/Toast";
@@ -16,6 +15,12 @@ interface Settings {
     escalation_email: string;
     emergency_stop: boolean;
     credentials: Record<string, string>;
+
+    // photo publishing
+    photo_publishing_mode: "approval" | "automatic";
+    photo_auto_publish_enabled: boolean;
+    photo_auto_publish_platforms: string[];
+    photo_max_per_day: number;
 }
 
 interface ManagedUser {
@@ -25,6 +30,11 @@ interface ManagedUser {
     role: "admin" | "editor" | "viewer";
     created_at: string;
 }
+
+const PHOTO_PLATFORMS: Array<{ key: "facebook" | "instagram"; label: string }> = [
+    { key: "facebook", label: "Facebook" },
+    { key: "instagram", label: "Instagram" },
+];
 
 export function SettingsPage() {
     const [s, setS] = useState<Settings | null>(null);
@@ -87,10 +97,33 @@ export function SettingsPage() {
         );
     }
 
+    function togglePhotoPlatform(platform: "facebook" | "instagram", checked: boolean) {
+        setS((current) => {
+            if (!current) return current;
+            const existing = Array.isArray(current.photo_auto_publish_platforms)
+                ? current.photo_auto_publish_platforms
+                : [];
+            const next = checked
+                ? Array.from(new Set([...existing, platform]))
+                : existing.filter((p) => p !== platform);
+            return { ...current, photo_auto_publish_platforms: next };
+        });
+    }
+
     async function save(e: FormEvent) {
         e.preventDefault();
 
         if (!s || !isAdmin) return;
+
+        // Client-side guard: the backend rejects an empty platform list.
+        if (
+            s.photo_publishing_mode === "automatic" &&
+            s.photo_auto_publish_enabled &&
+            (s.photo_auto_publish_platforms?.length ?? 0) === 0
+        ) {
+            toast.push("Select at least one platform for automatic photo publishing.", "error");
+            return;
+        }
 
         setBusy(true);
 
@@ -103,6 +136,10 @@ export function SettingsPage() {
                 quiet_hours_start: s.quiet_hours_start,
                 quiet_hours_end: s.quiet_hours_end,
                 escalation_email: s.escalation_email,
+                photo_publishing_mode: s.photo_publishing_mode,
+                photo_auto_publish_enabled: s.photo_auto_publish_enabled,
+                photo_auto_publish_platforms: s.photo_auto_publish_platforms,
+                photo_max_per_day: s.photo_max_per_day,
             });
 
             toast.push("Settings saved successfully.");
@@ -318,6 +355,102 @@ export function SettingsPage() {
                         </label>
                     </div>
 
+                    {/* PHOTO PUBLISHING */}
+
+                    <div className="divider mt-2 mb-2" />
+
+                    <div className="card-header">
+                        <h3>Photo publishing</h3>
+                    </div>
+
+                    <p className="small muted">
+                        Controls how raw photos from the Core Values Photo
+                        Library are scheduled once a post is created for them.
+                    </p>
+
+                    <div className="form-row">
+                        <label>Publishing mode</label>
+                        <select
+                            value={s.photo_publishing_mode ?? "approval"}
+                            onChange={(e) =>
+                                patch(
+                                    "photo_publishing_mode",
+                                    e.target.value as "approval" | "automatic"
+                                )
+                            }
+                            disabled={!isAdmin}
+                        >
+                            <option value="approval">
+                                Approval required
+                            </option>
+                            <option value="automatic">
+                                Automatic scheduling
+                            </option>
+                        </select>
+                    </div>
+
+                    <div className="form-row">
+                        <label className="row" style={{ gap: ".35rem" }}>
+                            <input
+                                type="checkbox"
+                                style={{ width: "auto" }}
+                                checked={Boolean(s.photo_auto_publish_enabled)}
+                                onChange={(e) =>
+                                    patch(
+                                        "photo_auto_publish_enabled",
+                                        e.target.checked
+                                    )
+                                }
+                                disabled={!isAdmin}
+                            />
+                            Allow automatic photo publishing
+                        </label>
+                    </div>
+
+                    <div className="form-row">
+                        <label>Platforms for automatic publishing</label>
+                        <div className="row" style={{ gap: "1rem" }}>
+                            {PHOTO_PLATFORMS.map((p) => {
+                                const checked = (s.photo_auto_publish_platforms ?? []).includes(p.key);
+                                return (
+                                    <label
+                                        key={p.key}
+                                        className="row"
+                                        style={{ gap: ".35rem" }}
+                                    >
+                                        <input
+                                            type="checkbox"
+                                            style={{ width: "auto" }}
+                                            checked={checked}
+                                            onChange={(e) =>
+                                                togglePhotoPlatform(p.key, e.target.checked)
+                                            }
+                                            disabled={!isAdmin}
+                                        />
+                                        {p.label}
+                                    </label>
+                                );
+                            })}
+                        </div>
+                    </div>
+
+                    <div className="form-row">
+                        <label>Max raw photos published per day</label>
+                        <input
+                            type="number"
+                            min={1}
+                            max={20}
+                            value={s.photo_max_per_day ?? 2}
+                            onChange={(e) =>
+                                patch(
+                                    "photo_max_per_day",
+                                    Math.max(1, Math.min(20, Number(e.target.value) || 1))
+                                )
+                            }
+                            disabled={!isAdmin}
+                        />
+                    </div>
+
                     <button
                         className="btn-primary mt-2"
                         disabled={!isAdmin || busy}
@@ -462,8 +595,8 @@ export function SettingsPage() {
                                                 <td>
                                                     <span
                                                         className={`pill ${u.role === "admin"
-                                                                ? "green"
-                                                                : "blue"
+                                                            ? "green"
+                                                            : "blue"
                                                             }`}
                                                     >
                                                         {u.role}
