@@ -1,4 +1,3 @@
-
 import { useState } from "react";
 import { NavLink, Outlet, useLocation } from "react-router-dom";
 import { useAuth, Role } from "../lib/auth";
@@ -29,10 +28,28 @@ const NAV: NavItem[] = [
         roles: ADMIN_EDITOR,
     },
     {
+        to: "/upload",
+        label: "Upload Images",
+        icon: "⬆️",
+        roles: ADMIN_EDITOR,
+    },
+    {
         to: "/approvals",
         label: "Post Needs Review",
         icon: "📋",
         roles: ADMIN_ONLY,
+    },
+    {
+        to: "/photos",
+        label: "Raw Photo Publisher",
+        icon: "📷",
+        roles: ADMIN_EDITOR,
+    },
+    {
+        to: "/core-values-photos",
+        label: "Core Values Photo Library",
+        icon: "🗂️",
+        roles: ADMIN_EDITOR,
     },
     {
         to: "/calendar",
@@ -77,15 +94,25 @@ export function Layout() {
     const [open, setOpen] = useState(false);
     const { pathname } = useLocation();
 
-    const visibleNavigation = NAV.filter((item) =>
-        user ? item.roles.includes(user.role) : false
-    );
+    // Normalize the role to lowercase so values like "Admin" / "ADMIN"
+    // still match the lowercase Role union.
+    const userRole = user?.role
+        ? (String(user.role).toLowerCase() as Role)
+        : undefined;
+
+    const visibleNavigation = userRole
+        ? NAV.filter((item) => item.roles.includes(userRole))
+        : [];
 
     const current = visibleNavigation.find((item) =>
         item.to === "/"
             ? pathname === "/"
             : pathname === item.to || pathname.startsWith(`${item.to}/`)
     );
+
+    // While the user object is still loading, avoid rendering an empty sidebar.
+    // (The <Outlet /> is still mounted so the page content is not blocked.)
+    const navLoading = !userRole;
 
     return (
         <div className="app-shell">
@@ -99,7 +126,25 @@ export function Layout() {
                     </div>
                 </div>
 
-                <nav className="nav" aria-label="Main navigation">
+                <nav
+                    className="nav"
+                    aria-label="Main navigation"
+                    style={{
+                        // Make the nav scrollable so long lists are never clipped
+                        flex: "1 1 auto",
+                        minHeight: 0,
+                        overflowY: "auto",
+                    }}
+                >
+                    {navLoading && (
+                        <span
+                            className="muted small"
+                            style={{ opacity: 0.7, padding: ".5rem 0" }}
+                        >
+                            Loading…
+                        </span>
+                    )}
+
                     {visibleNavigation.map((item) => (
                         <NavLink
                             key={item.to}
@@ -118,8 +163,6 @@ export function Layout() {
                         </NavLink>
                     ))}
                 </nav>
-
-                <div className="spacer" />
 
                 <div
                     style={{

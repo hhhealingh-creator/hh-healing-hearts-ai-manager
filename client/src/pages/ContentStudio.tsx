@@ -306,6 +306,9 @@ export function ContentStudio() {
     const [drafting, setDrafting] = useState(false);
 
     const [mediaUrl, setMediaUrl] = useState<string | null>(null);
+    // Keep the original upload separate from the final generated/post image.
+    const [referenceImageKey, setReferenceImageKey] = useState<string | null>(null);
+    const [referenceImageUrl, setReferenceImageUrl] = useState<string | null>(null);
     const [uploading, setUploading] = useState(false);
     const [generating, setGenerating] = useState<ImageKind | null>(null);
     const [imagePrompt, setImagePrompt] = useState("");
@@ -390,6 +393,8 @@ export function ContentStudio() {
             setTheme("");
             setImagePrompt("");
             setMediaUrl(null);
+            setReferenceImageKey(null);
+            setReferenceImageUrl(null);
 
             load();
         } catch (e: any) {
@@ -448,12 +453,14 @@ export function ContentStudio() {
         setUploading(true);
 
         try {
-            const r = await api.upload<{ url: string }>(
+            const r = await api.upload<{ url: string; key: string }>(
                 "/media/upload",
                 file,
             );
 
             setMediaUrl(r.url);
+            setReferenceImageUrl(r.url);
+            setReferenceImageKey(r.key);
             toast.push("Image uploaded");
         } catch (err: any) {
             toast.push(err?.error || "Upload failed", "error");
@@ -493,8 +500,10 @@ export function ContentStudio() {
             // Send the visual description and the flyer copy together.
             // The backend must use `prompt` as the image-generation prompt.
             const logoPlacementInstruction = addLogo
-                ? ` Keep the upper-left corner visually clear for the official Healing Hearts logo. ` +
-                `The application will place the original logo asset there; do not attempt to draw or recreate it.`
+                ? ` Include the Healing Hearts brand logo on the LEFT side of the ` +
+                `composition, clearly visible and professionally aligned. Place it ` +
+                `inside the canvas with comfortable padding; do not put it in the ` +
+                `centre or on the right, and do not crop, stretch, cover or distort it.`
                 : " Do not add a logo or brand mark.";
 
             const finalPrompt = imageKind === "flyer"
@@ -520,7 +529,7 @@ PHOTO DESIGN INSTRUCTIONS:
                 `Follow the visual description closely and keep the full subject ` +
                 `inside the image with safe margins.${logoPlacementInstruction}`;
 
-            const r = await api.post<{ url: string }>("/media/generate", {
+            const r = await api.post<{ url: string; usedReferenceImage?: boolean }>("/media/generate", {
                 prompt: finalPrompt,
                 visualDescription: description,
                 caption: caption || undefined,
@@ -531,6 +540,8 @@ PHOTO DESIGN INSTRUCTIONS:
                 aspectRatio,
                 addLogo,
                 logoPosition: addLogo ? "left" : undefined,
+                referenceImageKey: referenceImageKey || undefined,
+                variantSeed: designSeed,
             });
 
             if (!r?.url) {
@@ -540,9 +551,11 @@ PHOTO DESIGN INSTRUCTIONS:
             setMediaUrl(r.url);
 
             toast.push(
-                imageKind === "flyer"
-                    ? "Flyer generated successfully"
-                    : "Photo generated successfully",
+                r.usedReferenceImage
+                    ? "Flyer generated using your uploaded photo"
+                    : imageKind === "flyer"
+                        ? "Flyer generated successfully"
+                        : "Photo generated successfully",
             );
         } catch (err: any) {
             console.error("[IMAGE GENERATION ERROR]", err);
@@ -758,7 +771,11 @@ PHOTO DESIGN INSTRUCTIONS:
                                     />
                                     <button
                                         type="button"
-                                        onClick={() => setMediaUrl(null)}
+                                        onClick={() => {
+                                            setMediaUrl(null);
+                                            setReferenceImageKey(null);
+                                            setReferenceImageUrl(null);
+                                        }}
                                         style={mediaRemoveBtn}
                                         aria-label="Remove image"
                                     >
@@ -800,6 +817,13 @@ PHOTO DESIGN INSTRUCTIONS:
                                         />
                                     </label>
                                 </div>
+
+                                {referenceImageUrl && (
+                                    <div style={{ display: "flex", alignItems: "center", gap: ".65rem", marginTop: ".6rem", fontSize: ".82rem", color: "var(--muted, #64748b)" }}>
+                                        <img src={referenceImageUrl} alt="Uploaded AI reference" style={{ width: 58, height: 58, objectFit: "cover", borderRadius: 8, border: "1px solid #e2e8f0" }} />
+                                        <span>Uploaded photo is attached as the AI reference. Generating a flyer will use this photo and keep the original upload unchanged.</span>
+                                    </div>
+                                )}
 
                                 {imageGenAvailable && (
                                     <div style={aiImageBox}>

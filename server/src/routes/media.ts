@@ -13,6 +13,7 @@ import {
     type StructuredContent,
     type FlyerPurpose,
     type ImageMood,
+    type AspectRatio,
 } from "../lib/ai-image.js";
 import { BRAND } from "../lib/brand.js";
 
@@ -103,7 +104,7 @@ mediaRouter.get("/diagnose", requireAuth, async (_req, res) => {
         bucket: { name: BUCKET, exists: false, public: false },
         ai: {
             enabled: imageGenEnabled(),
-            model: process.env.OPENAI_IMAGE_MODEL || "gpt-image-2.5-flare",
+            model: process.env.OPENAI_IMAGE_MODEL || "gpt-image-2.6-sunburst",
         },
         presets: Object.keys(PLATFORM_PRESETS),
     };
@@ -153,8 +154,27 @@ mediaRouter.post(
             });
         }
 
+        const coreValue = (req.header("x-core-value") || "").trim();
+        const allowedCoreValues = [
+            "maternal_health_services",
+            "child_nutrition_education",
+            "community_outreach",
+            "women_empowerment",
+        ];
+        if (coreValue && !allowedCoreValues.includes(coreValue)) {
+            return res.status(400).json({ error: "Invalid core value directory." });
+        }
+        if (coreValue && req.user!.role !== "admin") {
+            return res.status(403).json({ error: "Only administrators can upload photos into core value directories." });
+        }
+
         const ext = detected.split("/")[1] === "jpeg" ? "jpg" : detected.split("/")[1];
-        const key = `uploads/${Date.now()}-${Math.random().toString(36).slice(2, 10)}.${ext}`;
+        const key = coreValue
+            ? `core-values/${coreValue}/${Date.now()}-${Math.random().toString(36).slice(2, 10)}.${ext}`
+            : `uploads/${Date.now()}-${Math.random().toString(36).slice(2, 10)}.${ext}`;
+        let originalFilename = req.header("x-file-name") || "";
+        try { originalFilename = decodeURIComponent(originalFilename); } catch { /* keep safe raw header */ }
+        originalFilename = originalFilename.replace(/[\/\\\0\r\n]/g, "").slice(0, 255);
 
         const { error } = await supabaseAdmin.storage.from(BUCKET).upload(key, buffer, {
             contentType: detected,
@@ -164,7 +184,37 @@ mediaRouter.post(
         if (error) return res.status(500).json({ error: error.message });
 
         const { data } = supabaseAdmin.storage.from(BUCKET).getPublicUrl(key);
-        return res.json({ url: data.publicUrl, key });
+
+        // Register the untouched upload in the Raw Photo Library.
+        // The original storage object is never modified by photo analysis.
+        const { data: photo, error: photoError } = await supabaseAdmin
+            .from("photo_library")
+            .insert({
+                storage_key: key,
+                public_url: data.publicUrl,
+                original_filename: originalFilename || null,
+                mime_type: detected,
+                file_size: buffer.length,
+                uploaded_by: req.user!.id,
+                core_value: coreValue || null,
+                status: "uploaded",
+                consent_confirmed: false,
+                privacy_reviewed: false,
+                approved_for_auto: false,
+            })
+            .select("id,status")
+            .single();
+
+        if (photoError) {
+            console.error("[RAW PHOTO LIBRARY INSERT]", photoError.message);
+            await supabaseAdmin.storage.from(BUCKET).remove([key]);
+            return res.status(500).json({
+                error: "The image was uploaded, but it could not be registered in the Raw Photo Library. Apply the Raw Photo Publisher database migration and try again.",
+                storage_key: key,
+            });
+        }
+
+        return res.json({ url: data.publicUrl, key, photo });
     },
 );
 
@@ -187,8 +237,11 @@ mediaRouter.post(
             mood,
             style,
             quality,
+            referenceImageKey,
+            aspectRatio,
+            design,
+            variantSeed,
             addLogo = true,
-            logoPosition = "left",
         }: {
             prompt?: string;
             kind?: "photo" | "flyer";
@@ -199,8 +252,11 @@ mediaRouter.post(
             mood?: ImageMood;
             style?: string;
             quality?: "low" | "medium" | "high";
+            referenceImageKey?: string;
+            aspectRatio?: AspectRatio;
+            design?: string;
+            variantSeed?: string | number;
             addLogo?: boolean;
-            logoPosition?: "left";
         } = req.body ?? {};
 
         if (!imageGenEnabled()) {
@@ -214,6 +270,18 @@ mediaRouter.post(
                 error: `Unknown preset. Allowed: ${Object.keys(PLATFORM_PRESETS).join(", ")}`,
             });
         }
+        if (kind !== "photo" && kind !== "flyer") {
+            return res.status(400).json({ error: "kind must be either 'photo' or 'flyer'." });
+        }
+        if (aspectRatio && !(["square", "portrait", "landscape"] as string[]).includes(aspectRatio)) {
+            return res.status(400).json({ error: "Invalid aspectRatio. Use square, portrait or landscape." });
+        }
+        if (quality && !(["low", "medium", "high"] as string[]).includes(quality)) {
+            return res.status(400).json({ error: "Invalid quality. Use low, medium or high." });
+        }
+        if (typeof addLogo !== "boolean") {
+            return res.status(400).json({ error: "addLogo must be a boolean." });
+        }
         if (size && !isAllowedSize(size)) {
             return res.status(400).json({
                 error: `Invalid size. Allowed: ${ALLOWED_SIZES.join(", ")}`,
@@ -221,6 +289,36 @@ mediaRouter.post(
         }
 
         try {
+            let referenceImage: { buffer: Buffer; mimeType: AllowedMimeType } | undefined;
+
+            if (referenceImageKey !== undefined && referenceImageKey !== null && referenceImageKey !== "") {
+                if (typeof referenceImageKey !== "string" ||
+                    !/^uploads\/[A-Za-z0-9._/-]+$/.test(referenceImageKey) ||
+                    referenceImageKey.includes("..")) {
+                    return res.status(400).json({ error: "Invalid reference image key. Upload an image first." });
+                }
+
+                const { data: sourceFile, error: sourceError } = await supabaseAdmin.storage
+                    .from(BUCKET)
+                    .download(referenceImageKey);
+
+                if (sourceError || !sourceFile) {
+                    return res.status(404).json({ error: "The uploaded reference image could not be found. Upload it again." });
+                }
+
+                const sourceBuffer = Buffer.from(await sourceFile.arrayBuffer());
+                if (!sourceBuffer.length || sourceBuffer.length > MAX_BYTES) {
+                    return res.status(413).json({ error: "Reference image is empty or exceeds the 10 MB limit." });
+                }
+
+                const detectedType = detectImageType(sourceBuffer);
+                if (!detectedType) {
+                    return res.status(415).json({ error: "The reference image format is not supported." });
+                }
+
+                referenceImage = { buffer: sourceBuffer, mimeType: detectedType };
+            }
+
             const url = await generateImageAndStore({
                 prompt: prompt.trim(),
                 caption,
@@ -228,15 +326,19 @@ mediaRouter.post(
                 preset,
                 size,
                 style,
+                design,
                 purpose,
                 mood,
+                aspectRatio,
+                variantSeed: variantSeed === undefined ? undefined : String(variantSeed),
                 quality: quality ?? (kind === "flyer" ? "high" : "medium"),
-                addLogo: addLogo !== false,
-                logoPosition,
+                addLogo, // the approved logo is composited locally, never generated by the model
+                referenceImage,
             });
 
             return res.json({
                 url,
+                usedReferenceImage: Boolean(referenceImage),
                 preset: preset ?? null,
                 dimensions: preset ? PLATFORM_PRESETS[preset as PlatformPreset].size : (size ?? null),
                 editable: kind === "flyer",

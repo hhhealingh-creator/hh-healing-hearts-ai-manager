@@ -365,3 +365,79 @@ export async function analyticsInsight(input: {
         512,
     );
 }
+
+
+// ============================================================================
+// RAW PHOTO PUBLISHER — ORIGINAL PHOTO ANALYSIS
+// ============================================================================
+
+export interface RawPhotoAnalysis {
+    description: string;
+    caption: string;
+    alt_text: string;
+    sensitive_flags: string[];
+    requires_human_review: boolean;
+}
+
+/**
+ * Analyze an uploaded original image for a factual social caption.
+ * The model must not identify people or invent names, locations, events,
+ * beneficiary stories, statistics, or circumstances.
+ */
+export async function analyzeRawPhoto(imageUrl: string): Promise<RawPhotoAnalysis> {
+    if (!client) {
+        throw new Error("OpenAI is not configured. Add OPENAI_API_KEY to your environment.");
+    }
+
+    const response = await client.responses.create({
+        model: OPENAI_MODEL,
+        input: [{
+            role: "user",
+            content: [
+                {
+                    type: "input_text",
+                    text: [
+                        "You are assisting HH Healing Hearts Inc., a nonprofit supporting families in crisis, including people with disabilities.",
+                        "Analyze this photograph for a possible social media post.",
+                        "Only describe directly visible, non-sensitive details. Do not identify people, infer names, ages, relationships, diagnoses, locations, dates, events, or personal circumstances.",
+                        "Do not invent a beneficiary story, quote, outcome, statistic, or claim.",
+                        "Flag any visible child or young person, identifiable beneficiary, person in a vulnerable or distressing situation, medical/health information, private document, address, phone number, vehicle plate, or other personal information.",
+                        "If any such risk is present or uncertain, include a short item in sensitive_flags and set requires_human_review to true.",
+                        "Return ONLY valid JSON with keys: description, caption, alt_text, sensitive_flags (array of strings), requires_human_review (boolean).",
+                        "The caption should be compassionate, factual, concise, and suitable for Facebook and Instagram. Do not add a fabricated call to action or claim."
+                    ].join("\n")
+                },
+                {
+                    type: "input_image",
+                    image_url: imageUrl,
+                    detail: "high"
+                }
+            ]
+        }],
+        max_output_tokens: 900,
+        store: false
+    });
+
+    const raw = response.output_text?.trim();
+    if (!raw) throw new Error("AI returned an empty photo analysis.");
+
+    const cleaned = raw.replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, "");
+    let parsed: any;
+    try {
+        parsed = JSON.parse(cleaned);
+    } catch {
+        throw new Error("AI returned an invalid photo analysis response.");
+    }
+
+    const flags = Array.isArray(parsed.sensitive_flags)
+        ? parsed.sensitive_flags.filter((v: unknown) => typeof v === "string").slice(0, 12)
+        : [];
+
+    return {
+        description: typeof parsed.description === "string" ? parsed.description.slice(0, 1500) : "",
+        caption: typeof parsed.caption === "string" ? parsed.caption.slice(0, 5000) : "",
+        alt_text: typeof parsed.alt_text === "string" ? parsed.alt_text.slice(0, 1000) : "",
+        sensitive_flags: flags,
+        requires_human_review: Boolean(parsed.requires_human_review) || flags.length > 0
+    };
+}

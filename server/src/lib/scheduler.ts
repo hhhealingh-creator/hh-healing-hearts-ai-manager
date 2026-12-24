@@ -54,6 +54,20 @@ function getPublishError(results: ExternalIds): string | null {
  * Each post is atomically claimed before publishing.
  */
 export async function processDueScheduledPosts(): Promise<PublishOutcome[]> {
+    const { data: settings, error: settingsError } = await supabaseAdmin
+        .from("settings")
+        .select("auto_publish,emergency_stop,photo_publishing_mode,photo_auto_publish_enabled")
+        .eq("id", 1)
+        .single();
+
+    if (settingsError) {
+        console.error("[scheduler] settings lookup failed:", settingsError.message);
+        return [];
+    }
+    if (settings?.emergency_stop || !settings?.auto_publish) {
+        return [];
+    }
+
     const now = new Date().toISOString();
 
     const { data: candidates, error } = await supabaseAdmin
@@ -93,6 +107,43 @@ export async function processDueScheduledPosts(): Promise<PublishOutcome[]> {
         }
 
         if (!post) continue;
+
+        // Raw-photo posts have stricter safeguards than ordinary scheduled posts.
+        if (post.external_ids?.source === "raw_photo") {
+            const photoId = post.external_ids?.photo_id;
+            const { data: photo, error: photoError } = await supabaseAdmin
+                .from("photo_library")
+                .select("consent_confirmed,privacy_reviewed,approved_for_auto,ai_requires_human_review,ai_sensitive_flags")
+                .eq("id", photoId)
+                .maybeSingle();
+
+            const autoQueued = post.external_ids?.auto_queued === true;
+            const humanApproved = photo?.consent_confirmed === true &&
+                photo?.privacy_reviewed === true;
+            const autoApproved = settings.photo_publishing_mode === "automatic" &&
+                settings.photo_auto_publish_enabled === true &&
+                photo?.approved_for_auto === true &&
+                photo?.ai_requires_human_review !== true &&
+                (!Array.isArray(photo?.ai_sensitive_flags) || photo.ai_sensitive_flags.length === 0);
+            const safe = !photoError &&
+                humanApproved &&
+                (autoQueued ? autoApproved : true);
+
+            if (!safe) {
+                await supabaseAdmin.from("posts").update({
+                    status: "needs_review",
+                    scheduled_for: null,
+                    publish_error: "Raw-photo automatic publishing safeguards were not satisfied. Administrator review is required."
+                }).eq("id", post.id);
+
+                if (photoId) {
+                    await supabaseAdmin.from("photo_library")
+                        .update({ status: "needs_review", updated_at: new Date().toISOString() })
+                        .eq("id", photoId);
+                }
+                continue;
+            }
+        }
 
         try {
             const outcome = await publishOne(post);
@@ -232,6 +283,27 @@ async function publishOne(post: any): Promise<PublishOutcome> {
             saveError.message,
             results
         );
+    }
+
+    if (post.external_ids?.source === "raw_photo" && post.external_ids?.photo_id) {
+        const photoId = post.external_ids.photo_id;
+        const at = new Date().toISOString();
+        const historyResult = status === "published" ? "published" : "failed";
+        const historyError = getPublishError(results);
+
+        await supabaseAdmin.from("photo_library").update({
+            status: status === "published" ? "published" : "failed",
+            updated_at: at
+        }).eq("id", photoId);
+
+        await supabaseAdmin.from("photo_publish_history").insert({
+            photo_id: photoId,
+            post_id: post.id,
+            platforms,
+            result: historyResult,
+            error_message: historyError,
+            published_at: status === "published" ? at : null
+        });
     }
 
     console.log(`[scheduler] ${post.id} -> ${status}`, results);

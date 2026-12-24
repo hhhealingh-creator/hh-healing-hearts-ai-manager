@@ -1,4 +1,3 @@
-
 import { Navigate, Route, Routes } from "react-router-dom";
 
 import { Layout } from "./components/Layout";
@@ -17,6 +16,8 @@ import { Analytics } from "./pages/Analytics";
 import { Integrations } from "./pages/Integrations";
 import { SettingsPage } from "./pages/Settings";
 import NeedsReview from "./pages/NeedsReview";
+import { RawPhotoPublisher } from "./pages/RawPhotoPublisher";
+import { CoreValuesPhotos } from "./pages/CoreValuesPhotos";
 
 // Redirect each authenticated user to their permitted homepage.
 function RoleHome() {
@@ -71,6 +72,39 @@ export default function App() {
           element={
             <Protected roles={["admin", "editor"]}>
               <ContentStudio />
+            </Protected>
+          }
+        />
+
+        {/*
+         * Upload Images — sidebar links here.
+         * Reuses the existing CoreValuesPhotos page (the one with the
+         * upload button). Without this route the catchall below would
+         * bounce you back to "/", which looked like "nothing happens".
+         */}
+        <Route
+          path="upload"
+          element={
+            <Protected roles={["admin", "editor"]}>
+              <CoreValuesPhotos />
+            </Protected>
+          }
+        />
+
+        <Route
+          path="photos"
+          element={
+            <Protected roles={["admin", "editor"]}>
+              <RawPhotoPublisher />
+            </Protected>
+          }
+        />
+
+        <Route
+          path="core-values-photos"
+          element={
+            <Protected roles={["admin", "editor"]}>
+              <CoreValuesPhotos />
             </Protected>
           }
         />

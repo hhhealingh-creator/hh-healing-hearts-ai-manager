@@ -9,7 +9,7 @@ import { BRAND, brandGuide } from "./brand.js";
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
 const OPENAI_API_KEY = process.env.OPENAI_API_KEY || "";
-const OPENAI_BASE = process.env.OPENAI_BASE_URL || "https://api.openai.com/v1";
+const OPENAI_BASE = (process.env.OPENAI_BASE_URL || "https://api.openai.com/v1").replace(/\/$/, "");
 const IMAGE_MODEL = process.env.OPENAI_IMAGE_MODEL || "gpt-image-2.6-sunburst";
 const TEXT_MODEL = process.env.OPENAI_MODEL || "gpt-4.1-mini";
 const BUCKET = process.env.MEDIA_BUCKET || "media";
@@ -104,9 +104,13 @@ export interface ImageGenOptions {
     size?: "1024x1024" | "1024x1536" | "1536x1024";
     quality?: "low" | "medium" | "high";
     addLogo?: boolean;
-    logoPosition?: "left";
     variantSeed?: string;
     preset?: PlatformPreset;
+    /** Uploaded source image used as a visual reference for image editing. */
+    referenceImage?: {
+        buffer: Buffer;
+        mimeType: "image/png" | "image/jpeg" | "image/webp" | "image/gif";
+    };
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -1075,7 +1079,7 @@ function buildAIFlyerPrompt(
     const styleHint = pickFrom(FLYER_STYLE_HINTS, seed, "style");
     const decorHint = pickFrom(FLYER_DECOR_HINTS, seed, "decor");
     const moodHint = MOOD_HINTS[opts.mood ?? "warm"];
-    const photoStyleKey = (opts.style || "warm").toLowerCase();
+    const photoStyleKey = (opts.design || opts.style || "warm").toLowerCase();
     const photoStyle = PHOTO_STYLES[photoStyleKey] ?? PHOTO_STYLES.warm;
 
     const textLines: string[] = [];
@@ -1134,13 +1138,13 @@ ${textLines.join("\n")}`,
 - near-black ink ${BRAND.colors.ink} (body copy)`,
 
         `COMPOSITION:
-- one clear visual hero and a clear text hierarchy
+- one clear focal point and a single visual hero
 - 6% safe margin on all sides
 - ${aspectGuidance(aspect)}
-- Keep the upper-left corner visually calm and uncluttered for the official logo overlay.
-- Do not place headline text, faces, key objects, or important details in the upper-left logo-safe area (approximately 20% of canvas width and 18% of canvas height).
-- Keep all other text and visual elements within safe margins.
-- Use the full canvas; do not reserve a bottom footer strip.`,
+- CRITICAL: reserve the BOTTOM 16% of the canvas as a clean zone for the logo/footer composite. ` +
+        `All text (headline, body, CTA, website, tagline) MUST sit ABOVE this zone — i.e. within the top 84% of the canvas. ` +
+        `NO text, NO CTA, NO photo content, NO decoration, NO borders inside the reserved bottom zone. ` +
+        `The website + tagline lines should appear roughly 68–84% down the canvas so they are never clipped by the footer overlay.`,
 
         `AVOID (any of these is a failure):
 no misspelled words, no duplicated text, no upside-down text, no lorem ipsum, no placeholder text, no watermark, no signature, no attempt to draw a logo, no clip art, no stock-photo clichés, no matching uniforms or branded t-shirts, no posed "smiling at camera" volunteers, no cheap gradients, no neon, no black backgrounds, no fisheye, no tilt-shift, no heavy HDR, no oversaturation, no orange-and-teal grade.`,
@@ -1169,7 +1173,7 @@ Generate PHOTOGRAPHY ONLY.
 
 Do NOT render any text, letters, numbers, typography, logos, brand marks, watermarks, signatures, captions, signs, labels, or graphic overlays.
 
-This image will be used as the photographic asset for a separately designed flyer. Leave all text and branding to the application's design layer. Keep the upper-left corner (about 20% of image width and 18% of image height) visually simple and free of faces or key objects for the official logo overlay.`,
+This image will be used as the photographic asset for a separately designed flyer. Leave all text and branding to the application's design layer.`,
 
         `DELIVERABLE:
 ONE editorial-quality, photorealistic photograph.
@@ -1349,14 +1353,39 @@ async function fetchWithRetry(
     });
 }
 
-async function callOpenAI(body: Record<string, unknown>): Promise<Buffer> {
-    const res = await fetchWithRetry(`${OPENAI_BASE}/images/generations`, {
+async function callOpenAI(
+    body: Record<string, unknown>,
+    referenceImage?: ImageGenOptions["referenceImage"],
+): Promise<Buffer> {
+    const hasReference = Boolean(referenceImage?.buffer?.length);
+    const endpoint = `${OPENAI_BASE}/images/${hasReference ? "edits" : "generations"}`;
+    let requestBody: Record<string, unknown> = { ...body };
+
+    if (hasReference && referenceImage) {
+        // Normalize EXIF orientation and convert supported uploads (including
+        // GIF) to a single PNG frame. Keep the longest edge within 4096 px to
+        // avoid sending unnecessarily huge source images to the image API.
+        const normalized = await sharp(referenceImage.buffer, { animated: false })
+            .rotate()
+            .resize({ width: 4096, height: 4096, fit: "inside", withoutEnlargement: true })
+            .png()
+            .toBuffer();
+
+        requestBody = {
+            ...requestBody,
+            images: [{
+                image_url: `data:image/png;base64,${normalized.toString("base64")}`,
+            }],
+        };
+    }
+
+    const res = await fetchWithRetry(endpoint, {
         method: "POST",
         headers: {
             "content-type": "application/json",
             authorization: `Bearer ${OPENAI_API_KEY}`,
         },
-        body: JSON.stringify(body),
+        body: JSON.stringify(requestBody),
     });
 
     const responseText = await res.text();
@@ -1364,26 +1393,36 @@ async function callOpenAI(body: Record<string, unknown>): Promise<Buffer> {
     try {
         data = responseText ? JSON.parse(responseText) : {};
     } catch {
-        throw new Error(`Image generation returned invalid JSON (HTTP ${res.status}): ${responseText.slice(0, 500)}`);
+        throw new Error(
+            `OpenAI image ${hasReference ? "editing" : "generation"} returned invalid JSON (HTTP ${res.status}): ${responseText.slice(0, 500)}`,
+        );
     }
 
     if (!res.ok || data?.error) {
-        throw new Error(data?.error?.message || `Image generation failed (${res.status})`);
+        const message = data?.error?.message || data?.message || responseText.slice(0, 1000);
+        throw new Error(
+            `OpenAI image ${hasReference ? "editing" : "generation"} failed (HTTP ${res.status}): ${message}`,
+        );
     }
 
     const item = data?.data?.[0];
-    if (!item) throw new Error("Image generation returned no data");
-    if (item.b64_json) return Buffer.from(item.b64_json, "base64");
+    if (!item) {
+        throw new Error(`OpenAI image ${hasReference ? "editing" : "generation"} returned no image data.`);
+    }
 
-    if (item.url) {
+    if (typeof item.b64_json === "string" && item.b64_json.length > 0) {
+        return Buffer.from(item.b64_json, "base64");
+    }
+
+    if (typeof item.url === "string" && item.url.length > 0) {
         const imageResponse = await fetchWithRetry(item.url, { method: "GET" });
         if (!imageResponse.ok) {
-            throw new Error(`Failed to fetch generated image (${imageResponse.status})`);
+            throw new Error(`Failed to download generated image (HTTP ${imageResponse.status}).`);
         }
         return Buffer.from(await imageResponse.arrayBuffer());
     }
 
-    throw new Error("Image generation returned neither b64_json nor url");
+    throw new Error(`OpenAI image ${hasReference ? "editing" : "generation"} returned neither b64_json nor url.`);
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -1412,43 +1451,70 @@ async function loadLogo(): Promise<string | null> {
 // FOOTER + LOGO COMPOSITE
 // ─────────────────────────────────────────────────────────────────────────────
 
-async function leftLogoLayers(W: number, H: number): Promise<SharpOverlay[]> {
+async function footerLayers(W: number, H: number): Promise<SharpOverlay[]> {
+    const layers: SharpOverlay[] = [];
+    const barH = Math.max(14, Math.round(H * 0.014));
+    const footerH = Math.max(120, Math.round(H * FOOTER_FRACTION));
+    const footerTop = H - footerH;
+
+    const footerSvg = Buffer.from(
+        `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${footerH}">
+           <rect x="0" y="0" width="${W}" height="${footerH}" fill="${BRAND.colors.cream}"/>
+           <line x1="0" y1="0.5" x2="${W}" y2="0.5" stroke="${BRAND.colors.gold}" stroke-width="1" stroke-opacity="0.7"/>
+         </svg>`,
+    );
+    layers.push({ input: footerSvg, top: footerTop, left: 0 });
+
+    const logoPath = await loadLogo();
+    if (logoPath) {
+        const logoSize = Math.round((footerH - barH) * 0.88);
+        const logoBuf = await sharp(logoPath)
+            .resize(logoSize, logoSize, { fit: "contain", background: { r: 0, g: 0, b: 0, alpha: 0 } })
+            .toBuffer();
+        layers.push({
+            input: logoBuf,
+            top: footerTop + Math.round((footerH - barH - logoSize) / 2),
+            left: Math.round((W - logoSize) / 2),
+        });
+    }
+
+    const third = Math.round(W / 3);
+    const barSvg = Buffer.from(
+        `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${barH}">
+           <rect x="0"             y="0" width="${third}" height="${barH}" fill="${BRAND.colors.red}"/>
+           <rect x="${third}"      y="0" width="${third}" height="${barH}" fill="${BRAND.colors.green}"/>
+           <rect x="${third * 2}"  y="0" width="${W - third * 2}" height="${barH}" fill="${BRAND.colors.gold}"/>
+         </svg>`,
+    );
+    layers.push({ input: barSvg, top: H - barH, left: 0 });
+
+    return layers;
+}
+
+async function photoWatermarkLayers(W: number, H: number): Promise<SharpOverlay[]> {
     const logoPath = await loadLogo();
     if (!logoPath) return [];
-
     const short = Math.min(W, H);
     const logoSize = Math.round(short * 0.15);
-    const pad = Math.round(short * 0.045);
-    const platePad = Math.round(logoSize * 0.16);
+    const pad = Math.round(short * 0.04);
+    const platePad = Math.round(logoSize * 0.18);
     const plateSize = logoSize + platePad * 2;
-
     const plateSvg = Buffer.from(
         `<svg xmlns="http://www.w3.org/2000/svg" width="${plateSize}" height="${plateSize}">
-           <rect x="0" y="0" width="${plateSize}" height="${plateSize}"
-             rx="${Math.round(plateSize * 0.20)}" ry="${Math.round(plateSize * 0.20)}"
-             fill="${BRAND.colors.cream}" fill-opacity="0.94"
-             stroke="${BRAND.colors.gold}" stroke-opacity="0.8" stroke-width="2"/>
+           <rect x="0" y="0" width="${plateSize}" height="${plateSize}" rx="${Math.round(plateSize * 0.22)}" ry="${Math.round(plateSize * 0.22)}" fill="${BRAND.colors.cream}" fill-opacity="0.65"/>
          </svg>`,
     );
     const logoBuf = await sharp(logoPath)
-        .resize(logoSize, logoSize, {
-            fit: "contain",
-            background: { r: 0, g: 0, b: 0, alpha: 0 },
-        })
-        .png()
+        .resize(logoSize, logoSize, { fit: "contain", background: { r: 0, g: 0, b: 0, alpha: 0 } })
         .toBuffer();
-
     return [
-        { input: plateSvg, top: pad, left: pad },
-        { input: logoBuf, top: pad + platePad, left: pad + platePad },
+        { input: plateSvg, top: H - logoSize - pad - platePad, left: W - logoSize - pad - platePad },
+        { input: logoBuf, top: H - logoSize - pad, left: W - logoSize - pad },
     ];
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
 // PUBLIC ENTRY POINT
-// ─────────────────────────────────────────────────────────────────────────────
-
-
 // ─────────────────────────────────────────────────────────────────────────────
 
 export async function generateImageAndStore(opts: ImageGenOptions): Promise<string> {
@@ -1475,7 +1541,21 @@ export async function generateImageAndStore(opts: ImageGenOptions): Promise<stri
         prompt = buildPhotoPrompt(opts, aspect, framing, seed);
     }
 
-    let bytes: Buffer = await callOpenAI({ model: IMAGE_MODEL, prompt, n: 1, size, quality });
+    if (opts.referenceImage) {
+        prompt += `\n\nUPLOADED REFERENCE IMAGE — IMPORTANT:
+` +
+            `Use the uploaded photograph as the primary visual reference for this design. ` +
+            `Preserve the recognizable appearance and identity of any people shown; do not replace them with different people or invent additional people. ` +
+            `Keep important subjects recognizable and respectfully represented. ` +
+            `You may improve framing, lighting, background treatment and layout, and integrate the photograph into the flyer design. ` +
+            `Do not treat the reference as an instruction to copy unrelated text, logos, watermarks or signage visible in the photograph. ` +
+            `Use the flyer copy and HH Healing Hearts brand instructions supplied above for the final design.`;
+    }
+
+    let bytes: Buffer = await callOpenAI(
+        { model: IMAGE_MODEL, prompt, n: 1, size, quality },
+        opts.referenceImage,
+    );
 
     const meta = await sharp(bytes).metadata();
     const W = meta.width || 1024;
@@ -1483,8 +1563,11 @@ export async function generateImageAndStore(opts: ImageGenOptions): Promise<stri
 
     const layers: SharpOverlay[] = [];
     if (addLogo) {
-        // Composite the original logo in the upper-left on both flyers and photos.
-        layers.push(...(await leftLogoLayers(W, H)));
+        if (kind === "flyer") {
+            layers.push(...(await footerLayers(W, H)));
+        } else {
+            layers.push(...(await photoWatermarkLayers(W, H)));
+        }
     }
 
     if (layers.length > 0) {

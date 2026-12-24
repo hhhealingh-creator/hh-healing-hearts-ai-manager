@@ -132,13 +132,14 @@ export const api = {
      * Send a raw File/Blob as the body. Content-Type is taken
      * from the file itself.
      */
-    upload: <T>(p: string, file: File | Blob) =>
+    upload: <T>(p: string, file: File | Blob, extraHeaders: Record<string, string> = {}) =>
         request<T>(p, {
             method: "POST",
             body: file,
             headers: {
                 "content-type":
                     (file as File).type || "application/octet-stream",
+                ...extraHeaders,
             },
         }),
 
