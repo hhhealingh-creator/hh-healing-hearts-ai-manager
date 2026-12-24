@@ -20,6 +20,7 @@ import { integrationsRouter } from "./routes/integrations.js";
 import { syncRouter } from "./routes/sync.js";
 import { webhooksRouter } from "./routes/webhooks.js";
 import { mediaRouter } from "./routes/media.js";
+import { rawPhotosRouter } from "./routes/rawPhotos.js";
 import { startScheduler, stopScheduler } from "./lib/scheduler.js";
 import { metaAuthRouter } from "./routes/metaAuth.js";
 
@@ -127,9 +128,14 @@ app.use("/api/activity", activityRouter);
 app.use("/api/analytics", analyticsRouter);
 app.use("/api/integrations", integrationsRouter);
 app.use("/api/sync", syncRouter);
+
+// Existing media routes
 app.use("/api/media", mediaRouter);
 
-// ── API 404 handler ───────────────────────────────────────────────
+// Core Values Photo Library routes
+app.use("/api/raw-photos", rawPhotosRouter);
+
+// ── API 404 handler ────────────────────────────────────────────────
 // This must remain after all API routes.
 
 app.use("/api", (_req, res) =>
