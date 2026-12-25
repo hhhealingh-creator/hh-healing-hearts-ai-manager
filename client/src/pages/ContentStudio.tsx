@@ -27,6 +27,28 @@ interface DraftResponse {
     content: string;
 }
 
+interface FlyerPhoto {
+    id: string;
+    original_filename?: string | null;
+    filename?: string | null;
+    core_value?: string | null;
+    status?: string | null;
+    caption?: string | null;
+    alt_text?: string | null;
+    url?: string | null;
+    public_url?: string | null;
+    signed_url?: string | null;
+    image_url?: string | null;
+    photo_url?: string | null;
+    signedUrl?: string | null;
+    [key: string]: unknown;
+}
+
+interface FlyerPhotosResponse {
+    photos?: FlyerPhoto[];
+    coreValues?: string[];
+}
+
 // ─────────────────────────────────────────────────────────────────────────────
 // IMAGE STUDIO TYPES + PRESETS
 // ─────────────────────────────────────────────────────────────────────────────
@@ -164,6 +186,46 @@ const IMAGE_DESCRIPTION_GUIDANCE: Record<ImageKind, string> = {
         "Describe the subjects, actions, environment, clothing, lighting, camera perspective, " +
         "photographic style and atmosphere.",
 };
+
+// ─────────────────────────────────────────────────────────────────────────────
+// RAW PHOTO HELPERS
+// ─────────────────────────────────────────────────────────────────────────────
+
+function getFlyerPhotoUrl(photo: FlyerPhoto): string | null {
+    const possibleUrls = [
+        photo.url,
+        photo.public_url,
+        photo.signed_url,
+        photo.image_url,
+        photo.photo_url,
+        photo.signedUrl,
+    ];
+
+    const found = possibleUrls.find(
+        (value): value is string =>
+            typeof value === "string" && value.trim().length > 0,
+    );
+
+    return found ?? null;
+}
+
+function getFlyerPhotoName(photo: FlyerPhoto): string {
+    return (
+        photo.original_filename ||
+        photo.filename ||
+        photo.caption ||
+        `Raw photo ${photo.id.slice(0, 8)}`
+    );
+}
+
+function formatCoreValue(value?: string | null): string {
+    if (!value) return "Uncategorised";
+
+    return value
+        .replace(/_/g, " ")
+        .replace(/-/g, " ")
+        .replace(/\b\w/g, (letter) => letter.toUpperCase());
+}
 
 // ─────────────────────────────────────────────────────────────────────────────
 // SHARED UI PRIMITIVES
@@ -306,18 +368,26 @@ export function ContentStudio() {
     const [drafting, setDrafting] = useState(false);
 
     const [mediaUrl, setMediaUrl] = useState<string | null>(null);
-    // Keep the original upload separate from the final generated/post image.
+
+    // General media upload remains separate from Raw Photo Library.
     const [referenceImageKey, setReferenceImageKey] = useState<string | null>(null);
     const [referenceImageUrl, setReferenceImageUrl] = useState<string | null>(null);
+
     const [uploading, setUploading] = useState(false);
     const [generating, setGenerating] = useState<ImageKind | null>(null);
     const [imagePrompt, setImagePrompt] = useState("");
     const [imageGenAvailable, setImageGenAvailable] = useState(false);
     const [mediaEndpointOk, setMediaEndpointOk] = useState<boolean | null>(null);
 
+    // Raw Photo Library state.
+    const [flyerPhotos, setFlyerPhotos] = useState<FlyerPhoto[]>([]);
+    const [flyerPhotosLoading, setFlyerPhotosLoading] = useState(false);
+    const [flyerPhotosError, setFlyerPhotosError] = useState<string | null>(null);
+    const [selectedFlyerPhotoId, setSelectedFlyerPhotoId] = useState("");
+
     const fileInputRef = useRef<HTMLInputElement | null>(null);
 
-    // Image studio controls
+    // Image studio controls.
     const [imageKind, setImageKind] = useState<ImageKind>("flyer");
     const [imagePurpose, setImagePurpose] = useState<FlyerPurpose>("event");
     const [imageStyle, setImageStyle] = useState<string>("bold-split");
@@ -344,6 +414,46 @@ export function ContentStudio() {
         }
     }
 
+    // Load only photos the backend considers eligible for flyer generation.
+    async function loadFlyerPhotos() {
+        setFlyerPhotosLoading(true);
+        setFlyerPhotosError(null);
+
+        try {
+            const response = await api.get<FlyerPhotosResponse>(
+                "/media/flyer-photos",
+            );
+
+            const photos = Array.isArray(response?.photos)
+                ? response.photos.filter(
+                    (photo) =>
+                        photo &&
+                        typeof photo.id === "string" &&
+                        photo.id.length > 0,
+                )
+                : [];
+
+            setFlyerPhotos(photos);
+
+            // Clear a selection that is no longer eligible.
+            setSelectedFlyerPhotoId((current) =>
+                current && photos.some((photo) => photo.id === current)
+                    ? current
+                    : "",
+            );
+        } catch (error: any) {
+            console.error("[FLYER PHOTOS LOAD ERROR]", error);
+            setFlyerPhotos([]);
+            setFlyerPhotosError(
+                error?.error ||
+                error?.message ||
+                "Could not load eligible Raw Photo Library photos.",
+            );
+        } finally {
+            setFlyerPhotosLoading(false);
+        }
+    }
+
     useEffect(() => {
         load();
 
@@ -356,6 +466,10 @@ export function ContentStudio() {
                 setImageGenAvailable(false);
                 setMediaEndpointOk(false);
             });
+
+        loadFlyerPhotos();
+        // Initial data loading only.
+        // eslint-disable-next-line react-hooks/exhaustive-deps
     }, []);
 
     async function createPost(e: FormEvent) {
@@ -395,6 +509,7 @@ export function ContentStudio() {
             setMediaUrl(null);
             setReferenceImageKey(null);
             setReferenceImageUrl(null);
+            setSelectedFlyerPhotoId("");
 
             load();
         } catch (e: any) {
@@ -453,6 +568,8 @@ export function ContentStudio() {
         setUploading(true);
 
         try {
+            // This is the normal media upload endpoint.
+            // It is not a Raw Photo Library upload.
             const r = await api.upload<{ url: string; key: string }>(
                 "/media/upload",
                 file,
@@ -461,7 +578,8 @@ export function ContentStudio() {
             setMediaUrl(r.url);
             setReferenceImageUrl(r.url);
             setReferenceImageKey(r.key);
-            toast.push("Image uploaded");
+
+            toast.push("Image uploaded as a media/reference image");
         } catch (err: any) {
             toast.push(err?.error || "Upload failed", "error");
         } finally {
@@ -492,13 +610,25 @@ export function ContentStudio() {
             return;
         }
 
+        if (imageKind === "flyer" && selectedFlyerPhotoId) {
+            const selectedPhoto = flyerPhotos.find(
+                (photo) => photo.id === selectedFlyerPhotoId,
+            );
+
+            if (!selectedPhoto) {
+                toast.push(
+                    "The selected Raw Photo Library image is no longer available. Refresh the photo list.",
+                    "error",
+                );
+                return;
+            }
+        }
+
         setGenerating(imageKind);
 
         try {
             const caption = content.trim();
 
-            // Send the visual description and the flyer copy together.
-            // The backend must use `prompt` as the image-generation prompt.
             const logoPlacementInstruction = addLogo
                 ? ` Include the Healing Hearts brand logo on the LEFT side of the ` +
                 `composition, clearly visible and professionally aligned. Place it ` +
@@ -506,30 +636,37 @@ export function ContentStudio() {
                 `centre or on the right, and do not crop, stretch, cover or distort it.`
                 : " Do not add a logo or brand mark.";
 
-            const finalPrompt = imageKind === "flyer"
-                ? `${description}
+            const finalPrompt =
+                imageKind === "flyer"
+                    ? `${description}
 
 FLYER DESIGN INSTRUCTIONS:
 ` +
-                `Use the visual description above as the primary visual direction. ` +
-                `Follow the requested subjects, activities, setting, composition, ` +
-                `lighting, mood and visual arrangement. Create a complete, ` +
-                `professional flyer. Keep all important text, people, logos and ` +
-                `objects fully inside the canvas with safe margins. Do not crop ` +
-                `or cut off any important element.` +
-                `${logoPlacementInstruction}
+                    `Use the visual description above as the primary visual direction. ` +
+                    `Follow the requested subjects, activities, setting, composition, ` +
+                    `lighting, mood and visual arrangement. Create a complete, ` +
+                    `professional flyer. Keep all important text, people, logos and ` +
+                    `objects fully inside the canvas with safe margins. Do not crop ` +
+                    `or cut off any important element.` +
+                    `${logoPlacementInstruction}
 
 ` +
-                `FLYER TEXT / CAPTION:
+                    `FLYER TEXT / CAPTION:
 ${caption || "Create an appropriate headline and call to action."}`
-                : `${description}
+                    : `${description}
 
 PHOTO DESIGN INSTRUCTIONS:
 ` +
-                `Follow the visual description closely and keep the full subject ` +
-                `inside the image with safe margins.${logoPlacementInstruction}`;
+                    `Follow the visual description closely and keep the full subject ` +
+                    `inside the image with safe margins.${logoPlacementInstruction}`;
 
-            const r = await api.post<{ url: string; usedReferenceImage?: boolean }>("/media/generate", {
+            const r = await api.post<{
+                url: string;
+                usedReferenceImage?: boolean;
+                usedSourcePhoto?: boolean;
+                sourcePhotoId?: string | null;
+                photoSelection?: string;
+            }>("/media/generate", {
                 prompt: finalPrompt,
                 visualDescription: description,
                 caption: caption || undefined,
@@ -540,23 +677,40 @@ PHOTO DESIGN INSTRUCTIONS:
                 aspectRatio,
                 addLogo,
                 logoPosition: addLogo ? "left" : undefined,
+
+                // Actual Raw Photo Library source photo.
+                photoId:
+                    imageKind === "flyer" && selectedFlyerPhotoId
+                        ? selectedFlyerPhotoId
+                        : undefined,
+
+                // Optional general media reference. This is supplementary.
                 referenceImageKey: referenceImageKey || undefined,
+
                 variantSeed: designSeed,
             });
 
             if (!r?.url) {
-                throw new Error("The image generation service returned no image URL.");
+                throw new Error(
+                    "The image generation service returned no image URL.",
+                );
             }
 
             setMediaUrl(r.url);
 
-            toast.push(
-                r.usedReferenceImage
-                    ? "Flyer generated using your uploaded photo"
-                    : imageKind === "flyer"
-                        ? "Flyer generated successfully"
-                        : "Photo generated successfully",
-            );
+            if (imageKind === "flyer") {
+                if (r.usedSourcePhoto) {
+                    toast.push(
+                        "Flyer generated using an eligible Raw Photo Library image.",
+                    );
+                } else {
+                    toast.push(
+                        "Flyer generated successfully. No Raw Photo Library source was reported.",
+                    );
+                }
+            } else {
+                toast.push("Photo generated successfully");
+            }
         } catch (err: any) {
             console.error("[IMAGE GENERATION ERROR]", err);
 
@@ -587,13 +741,15 @@ PHOTO DESIGN INSTRUCTIONS:
 
     function changeImageKind(next: ImageKind) {
         setImageKind(next);
-
         setImagePrompt("");
 
         if (next === "flyer") {
             setImagePurpose("event");
             setImageStyle("bold-split");
             setAspectRatio("portrait");
+
+            // Refresh whenever the user switches to flyer mode.
+            loadFlyerPhotos();
         } else {
             setImageStyle("warm");
             setAspectRatio("square");
@@ -622,9 +778,15 @@ PHOTO DESIGN INSTRUCTIONS:
     const imageDescriptionValid =
         imagePrompt.trim().length >= MIN_IMAGE_DESCRIPTION_LENGTH;
 
+    const selectedFlyerPhoto = flyerPhotos.find(
+        (photo) => photo.id === selectedFlyerPhotoId,
+    );
+
     return (
         <>
+            {/* COMPOSE + PREVIEW GRID */}
             <div className="grid cols-2">
+                {/* COMPOSE CARD */}
                 <div className="card">
                     <div className="card-header">
                         <CardTitle
@@ -637,6 +799,7 @@ PHOTO DESIGN INSTRUCTIONS:
                     </div>
 
                     <form onSubmit={createPost}>
+                        {/* AI CAPTION DRAFTING */}
                         <div style={aiThemeBox}>
                             <div
                                 style={{
@@ -685,8 +848,8 @@ PHOTO DESIGN INSTRUCTIONS:
                                 >
                                     <i
                                         className={`bi ${drafting
-                                            ? "bi-hourglass-split"
-                                            : "bi-magic"
+                                                ? "bi-hourglass-split"
+                                                : "bi-magic"
                                             }`}
                                     />
                                     {drafting ? "Drafting…" : "Draft"}
@@ -694,6 +857,7 @@ PHOTO DESIGN INSTRUCTIONS:
                             </div>
                         </div>
 
+                        {/* CAPTION */}
                         <div className="form-row">
                             <label>Caption</label>
 
@@ -748,6 +912,7 @@ PHOTO DESIGN INSTRUCTIONS:
                             </div>
                         </div>
 
+                        {/* MEDIA AND AI IMAGE STUDIO */}
                         <div className="form-row">
                             <label>Media</label>
 
@@ -769,6 +934,7 @@ PHOTO DESIGN INSTRUCTIONS:
                                         alt="Post media"
                                         style={mediaPreviewImg}
                                     />
+
                                     <button
                                         type="button"
                                         onClick={() => {
@@ -784,461 +950,646 @@ PHOTO DESIGN INSTRUCTIONS:
                                 </div>
                             )}
 
-                            <>
-                                <div
-                                    className="row"
+                            <div
+                                className="row"
+                                style={{
+                                    flexWrap: "wrap",
+                                    gap: ".5rem",
+                                }}
+                            >
+                                <label
                                     style={{
-                                        flexWrap: "wrap",
-                                        gap: ".5rem",
+                                        ...uploadBtn,
+                                        cursor: uploading ? "wait" : "pointer",
+                                        opacity: uploading ? 0.6 : 1,
                                     }}
                                 >
-                                    <label
+                                    <i className="bi bi-upload" />
+
+                                    {uploading
+                                        ? "Uploading…"
+                                        : "Upload from device"}
+
+                                    <input
+                                        ref={fileInputRef}
+                                        type="file"
+                                        accept="image/*"
+                                        onChange={handleFileUpload}
+                                        disabled={uploading}
+                                        style={{ display: "none" }}
+                                    />
+                                </label>
+                            </div>
+
+                            {referenceImageUrl && (
+                                <div
+                                    style={{
+                                        display: "flex",
+                                        alignItems: "center",
+                                        gap: ".65rem",
+                                        marginTop: ".6rem",
+                                        fontSize: ".82rem",
+                                        color: "var(--muted, #64748b)",
+                                    }}
+                                >
+                                    <img
+                                        src={referenceImageUrl}
+                                        alt="Uploaded AI reference"
                                         style={{
-                                            ...uploadBtn,
-                                            cursor: uploading
-                                                ? "wait"
-                                                : "pointer",
-                                            opacity: uploading ? 0.6 : 1,
+                                            width: 58,
+                                            height: 58,
+                                            objectFit: "cover",
+                                            borderRadius: 8,
+                                            border: "1px solid #e2e8f0",
+                                        }}
+                                    />
+
+                                    <span>
+                                        This upload is stored in general Media and
+                                        can be used as an optional AI reference.
+                                        It is not automatically an approved Raw
+                                        Photo Library source.
+                                    </span>
+                                </div>
+                            )}
+
+                            {imageGenAvailable && (
+                                <div style={aiImageBox}>
+                                    {/* IMAGE STUDIO HEADER */}
+                                    <div
+                                        style={{
+                                            display: "flex",
+                                            alignItems: "center",
+                                            gap: ".6rem",
+                                            marginBottom: ".8rem",
                                         }}
                                     >
-                                        <i className="bi bi-upload" />
-
-                                        {uploading
-                                            ? "Uploading…"
-                                            : "Upload from device"}
-
-                                        <input
-                                            ref={fileInputRef}
-                                            type="file"
-                                            accept="image/*"
-                                            onChange={handleFileUpload}
-                                            disabled={uploading}
-                                            style={{ display: "none" }}
+                                        <IconBadge
+                                            icon="bi-image"
+                                            color="#0891b2"
+                                            soft="rgba(8,145,178,.12)"
+                                            size={28}
                                         />
-                                    </label>
-                                </div>
 
-                                {referenceImageUrl && (
-                                    <div style={{ display: "flex", alignItems: "center", gap: ".65rem", marginTop: ".6rem", fontSize: ".82rem", color: "var(--muted, #64748b)" }}>
-                                        <img src={referenceImageUrl} alt="Uploaded AI reference" style={{ width: 58, height: 58, objectFit: "cover", borderRadius: 8, border: "1px solid #e2e8f0" }} />
-                                        <span>Uploaded photo is attached as the AI reference. Generating a flyer will use this photo and keep the original upload unchanged.</span>
+                                        <div>
+                                            <div
+                                                style={{
+                                                    fontWeight: 600,
+                                                    fontSize: ".85rem",
+                                                }}
+                                            >
+                                                AI image studio
+                                            </div>
+
+                                            <div className="muted small">
+                                                On-brand flyers and photos
+                                                with your logo
+                                            </div>
+                                        </div>
                                     </div>
-                                )}
 
-                                {imageGenAvailable && (
-                                    <div style={aiImageBox}>
+                                    {/* IMAGE DESCRIPTION */}
+                                    <div style={{ marginBottom: ".8rem" }}>
+                                        <label
+                                            htmlFor="image-visual-description"
+                                            style={{
+                                                display: "block",
+                                                fontWeight: 600,
+                                                fontSize: ".85rem",
+                                                marginBottom: ".4rem",
+                                            }}
+                                        >
+                                            <i
+                                                className="bi bi-card-text"
+                                                style={{
+                                                    marginRight: ".4rem",
+                                                    color: "#0891b2",
+                                                }}
+                                            />
+
+                                            {imageKind === "flyer"
+                                                ? "Describe the flyer design and visual scene"
+                                                : "Describe the photo you want to create"}
+                                        </label>
+
+                                        <textarea
+                                            id="image-visual-description"
+                                            value={imagePrompt}
+                                            onChange={(e) =>
+                                                setImagePrompt(e.target.value)
+                                            }
+                                            rows={6}
+                                            placeholder={
+                                                imageKind === "flyer"
+                                                    ? FLYER_DESCRIPTION_PLACEHOLDER
+                                                    : PHOTO_DESCRIPTION_PLACEHOLDER
+                                            }
+                                            minLength={MIN_IMAGE_DESCRIPTION_LENGTH}
+                                            style={{
+                                                width: "100%",
+                                                minHeight: 150,
+                                                resize: "vertical",
+                                                lineHeight: 1.6,
+                                                padding: ".75rem",
+                                                borderRadius: 9,
+                                                fontFamily: "inherit",
+                                                fontSize: ".85rem",
+                                                boxSizing: "border-box",
+                                            }}
+                                        />
+
                                         <div
                                             style={{
                                                 display: "flex",
-                                                alignItems: "center",
-                                                gap: ".6rem",
-                                                marginBottom: ".8rem",
+                                                justifyContent: "space-between",
+                                                alignItems: "flex-start",
+                                                gap: ".5rem",
+                                                marginTop: ".4rem",
                                             }}
                                         >
-                                            <IconBadge
-                                                icon="bi-image"
-                                                color="#0891b2"
-                                                soft="rgba(8,145,178,.12)"
-                                                size={28}
-                                            />
-
-                                            <div>
-                                                <div
-                                                    style={{
-                                                        fontWeight: 600,
-                                                        fontSize: ".85rem",
-                                                    }}
-                                                >
-                                                    AI image studio
-                                                </div>
-
-                                                <div className="muted small">
-                                                    On-brand flyers and photos
-                                                    with your logo
-                                                </div>
-                                            </div>
-                                        </div>
-
-                                        {/* IMAGE DESCRIPTION */}
-
-                                        <div style={{ marginBottom: ".8rem" }}>
-                                            <label
-                                                htmlFor="image-visual-description"
+                                            <span
+                                                className="muted small"
                                                 style={{
-                                                    display: "block",
-                                                    fontWeight: 600,
-                                                    fontSize: ".85rem",
-                                                    marginBottom: ".4rem",
+                                                    fontSize: ".75rem",
+                                                    lineHeight: 1.5,
                                                 }}
                                             >
                                                 <i
-                                                    className="bi bi-card-text"
-                                                    style={{
-                                                        marginRight: ".4rem",
-                                                        color: "#0891b2",
-                                                    }}
+                                                    className="bi bi-lightbulb"
+                                                    style={{ marginRight: ".3rem" }}
                                                 />
+                                                {IMAGE_DESCRIPTION_GUIDANCE[imageKind]}
+                                            </span>
 
-                                                {imageKind === "flyer"
-                                                    ? "Describe the flyer design and visual scene"
-                                                    : "Describe the photo you want to create"}
-                                            </label>
-
-                                            <textarea
-                                                id="image-visual-description"
-                                                value={imagePrompt}
-                                                onChange={(e) =>
-                                                    setImagePrompt(e.target.value)
-                                                }
-                                                rows={6}
-                                                placeholder={
-                                                    imageKind === "flyer"
-                                                        ? FLYER_DESCRIPTION_PLACEHOLDER
-                                                        : PHOTO_DESCRIPTION_PLACEHOLDER
-                                                }
-                                                minLength={
-                                                    MIN_IMAGE_DESCRIPTION_LENGTH
-                                                }
+                                            <span
+                                                className="small"
                                                 style={{
-                                                    width: "100%",
-                                                    minHeight: 150,
-                                                    resize: "vertical",
-                                                    lineHeight: 1.6,
-                                                    padding: ".75rem",
-                                                    borderRadius: 9,
-                                                    fontFamily: "inherit",
-                                                    fontSize: ".85rem",
-                                                    boxSizing: "border-box",
+                                                    flexShrink: 0,
+                                                    color: imageDescriptionValid
+                                                        ? "#059669"
+                                                        : "#d97706",
+                                                    fontWeight: 600,
                                                 }}
-                                            />
+                                            >
+                                                {imagePrompt.length} chars
+                                            </span>
+                                        </div>
 
+                                        {imagePrompt.trim().length > 0 &&
+                                            !imageDescriptionValid && (
+                                                <div
+                                                    className="small"
+                                                    style={{
+                                                        color: "#d97706",
+                                                        marginTop: ".35rem",
+                                                    }}
+                                                >
+                                                    <i
+                                                        className="bi bi-info-circle"
+                                                        style={{ marginRight: ".3rem" }}
+                                                    />
+                                                    Please provide at least{" "}
+                                                    {MIN_IMAGE_DESCRIPTION_LENGTH}{" "}
+                                                    characters describing the image.
+                                                </div>
+                                            )}
+                                    </div>
+
+                                    {/* PHOTO / FLYER TOGGLE */}
+                                    <div
+                                        className="row"
+                                        style={{
+                                            gap: ".4rem",
+                                            marginBottom: ".7rem",
+                                            flexWrap: "wrap",
+                                        }}
+                                    >
+                                        {(["flyer", "photo"] as ImageKind[]).map((k) => (
+                                            <button
+                                                key={k}
+                                                type="button"
+                                                onClick={() => changeImageKind(k)}
+                                                className="btn-sm"
+                                                style={{
+                                                    borderColor:
+                                                        imageKind === k
+                                                            ? "#0891b2"
+                                                            : "var(--line)",
+                                                    background:
+                                                        imageKind === k
+                                                            ? "rgba(8,145,178,.12)"
+                                                            : "transparent",
+                                                    color:
+                                                        imageKind === k
+                                                            ? "#0891b2"
+                                                            : "inherit",
+                                                    textTransform: "capitalize",
+                                                }}
+                                            >
+                                                <i
+                                                    className={`bi ${k === "flyer"
+                                                            ? "bi-palette"
+                                                            : "bi-camera"
+                                                        }`}
+                                                    style={{ marginRight: ".3rem" }}
+                                                />
+                                                {k}
+                                            </button>
+                                        ))}
+                                    </div>
+
+                                    {/* RAW PHOTO LIBRARY SELECTOR */}
+                                    {imageKind === "flyer" && (
+                                        <div style={rawPhotoSelectorBox}>
                                             <div
                                                 style={{
                                                     display: "flex",
                                                     justifyContent: "space-between",
-                                                    alignItems: "flex-start",
+                                                    alignItems: "center",
                                                     gap: ".5rem",
-                                                    marginTop: ".4rem",
-                                                }}
-                                            >
-                                                <span
-                                                    className="muted small"
-                                                    style={{
-                                                        fontSize: ".75rem",
-                                                        lineHeight: 1.5,
-                                                    }}
-                                                >
-                                                    <i
-                                                        className="bi bi-lightbulb"
-                                                        style={{
-                                                            marginRight: ".3rem",
-                                                        }}
-                                                    />
-                                                    {IMAGE_DESCRIPTION_GUIDANCE[
-                                                        imageKind
-                                                    ]}
-                                                </span>
-
-                                                <span
-                                                    className="small"
-                                                    style={{
-                                                        flexShrink: 0,
-                                                        color: imageDescriptionValid
-                                                            ? "#059669"
-                                                            : "#d97706",
-                                                        fontWeight: 600,
-                                                    }}
-                                                >
-                                                    {imagePrompt.length} chars
-                                                </span>
-                                            </div>
-
-                                            {imagePrompt.trim().length > 0 &&
-                                                !imageDescriptionValid && (
-                                                    <div
-                                                        className="small"
-                                                        style={{
-                                                            color: "#d97706",
-                                                            marginTop: ".35rem",
-                                                        }}
-                                                    >
-                                                        <i
-                                                            className="bi bi-info-circle"
-                                                            style={{
-                                                                marginRight: ".3rem",
-                                                            }}
-                                                        />
-                                                        Please provide at least{" "}
-                                                        {MIN_IMAGE_DESCRIPTION_LENGTH}{" "}
-                                                        characters describing
-                                                        the image.
-                                                    </div>
-                                                )}
-                                        </div>
-
-                                        {/* PHOTO / FLYER TOGGLE */}
-
-                                        <div
-                                            className="row"
-                                            style={{
-                                                gap: ".4rem",
-                                                marginBottom: ".7rem",
-                                                flexWrap: "wrap",
-                                            }}
-                                        >
-                                            {(
-                                                ["flyer", "photo"] as ImageKind[]
-                                            ).map((k) => (
-                                                <button
-                                                    key={k}
-                                                    type="button"
-                                                    onClick={() =>
-                                                        changeImageKind(k)
-                                                    }
-                                                    className="btn-sm"
-                                                    style={{
-                                                        borderColor:
-                                                            imageKind === k
-                                                                ? "#0891b2"
-                                                                : "var(--line)",
-                                                        background:
-                                                            imageKind === k
-                                                                ? "rgba(8,145,178,.12)"
-                                                                : "transparent",
-                                                        color:
-                                                            imageKind === k
-                                                                ? "#0891b2"
-                                                                : "inherit",
-                                                        textTransform: "capitalize",
-                                                    }}
-                                                >
-                                                    <i
-                                                        className={`bi ${k === "flyer"
-                                                            ? "bi-palette"
-                                                            : "bi-camera"
-                                                            }`}
-                                                        style={{
-                                                            marginRight: ".3rem",
-                                                        }}
-                                                    />
-                                                    {k}
-                                                </button>
-                                            ))}
-                                        </div>
-
-                                        {/* PURPOSE */}
-
-                                        {imageKind === "flyer" && (
-                                            <div
-                                                style={{
-                                                    marginBottom: ".7rem",
+                                                    marginBottom: ".45rem",
                                                 }}
                                             >
                                                 <label
-                                                    className="muted small"
+                                                    htmlFor="raw-flyer-photo"
                                                     style={{
                                                         display: "block",
-                                                        marginBottom: ".3rem",
+                                                        fontWeight: 600,
+                                                        fontSize: ".85rem",
                                                     }}
                                                 >
-                                                    What is this flyer for?
+                                                    <i
+                                                        className="bi bi-images"
+                                                        style={{
+                                                            color: "#0891b2",
+                                                            marginRight: ".4rem",
+                                                        }}
+                                                    />
+                                                    Raw Photo Library source
                                                 </label>
 
-                                                <select
-                                                    value={imagePurpose}
-                                                    onChange={(e) =>
-                                                        changePurpose(
-                                                            e.target.value as FlyerPurpose,
-                                                        )
-                                                    }
-                                                    style={{ width: "100%" }}
+                                                <button
+                                                    type="button"
+                                                    className="btn-sm"
+                                                    onClick={loadFlyerPhotos}
+                                                    disabled={flyerPhotosLoading}
+                                                    title="Refresh eligible photos"
                                                 >
-                                                    {FLYER_PURPOSES.map((p) => (
-                                                        <option
-                                                            key={p.id}
-                                                            value={p.id}
-                                                        >
-                                                            {p.label} —{" "}
-                                                            {p.description}
-                                                        </option>
-                                                    ))}
-                                                </select>
-
-                                                {activePurpose && (
-                                                    <div
-                                                        className="muted small"
-                                                        style={{
-                                                            marginTop: ".3rem",
-                                                            fontSize: ".75rem",
-                                                        }}
-                                                    >
-                                                        <i
-                                                            className="bi bi-info-circle"
-                                                            style={{
-                                                                marginRight: ".25rem",
-                                                            }}
-                                                        />
-                                                        Sets the CTA, tone and
-                                                        default layout. Override
-                                                        the layout below.
-                                                    </div>
-                                                )}
+                                                    <i
+                                                        className={`bi ${flyerPhotosLoading
+                                                                ? "bi-arrow-repeat ag-spin"
+                                                                : "bi-arrow-clockwise"
+                                                            }`}
+                                                    />
+                                                    {" "}Refresh
+                                                </button>
                                             </div>
-                                        )}
 
-                                        {/* DESIGN / STYLE + ASPECT */}
-
-                                        <div
-                                            className="row"
-                                            style={{
-                                                gap: ".5rem",
-                                                marginBottom: ".7rem",
-                                                flexWrap: "wrap",
-                                            }}
-                                        >
                                             <select
-                                                value={imageStyle}
+                                                id="raw-flyer-photo"
+                                                value={selectedFlyerPhotoId}
                                                 onChange={(e) =>
-                                                    setImageStyle(e.target.value)
+                                                    setSelectedFlyerPhotoId(e.target.value)
                                                 }
-                                                style={{
-                                                    flex: "1 1 180px",
-                                                    minWidth: 160,
-                                                }}
+                                                disabled={flyerPhotosLoading}
+                                                style={{ width: "100%" }}
                                             >
-                                                {(
-                                                    imageKind === "flyer"
-                                                        ? FLYER_DESIGNS
-                                                        : PHOTO_STYLES
-                                                ).map((s) => (
+                                                <option value="">
+                                                    Automatically select an eligible photo
+                                                </option>
+
+                                                {flyerPhotos.map((photo) => (
                                                     <option
-                                                        key={s.id}
-                                                        value={s.id}
+                                                        key={photo.id}
+                                                        value={photo.id}
                                                     >
-                                                        {s.label}
+                                                        {getFlyerPhotoName(photo)} —{" "}
+                                                        {formatCoreValue(photo.core_value)}
                                                     </option>
                                                 ))}
                                             </select>
 
-                                            <select
-                                                value={aspectRatio}
-                                                onChange={(e) =>
-                                                    setAspectRatio(
-                                                        e.target.value as AspectRatio,
-                                                    )
-                                                }
+                                            {flyerPhotosLoading && (
+                                                <div
+                                                    className="muted small"
+                                                    style={{ marginTop: ".45rem" }}
+                                                >
+                                                    <i className="bi bi-arrow-repeat ag-spin" />
+                                                    {" "}Loading eligible Raw Photo Library images…
+                                                </div>
+                                            )}
+
+                                            {!flyerPhotosLoading &&
+                                                flyerPhotosError && (
+                                                    <div
+                                                        className="small"
+                                                        style={{
+                                                            color: "#dc2626",
+                                                            marginTop: ".45rem",
+                                                        }}
+                                                    >
+                                                        <i className="bi bi-exclamation-triangle" />
+                                                        {" "}{flyerPhotosError}
+                                                    </div>
+                                                )}
+
+                                            {!flyerPhotosLoading &&
+                                                !flyerPhotosError &&
+                                                flyerPhotos.length === 0 && (
+                                                    <div
+                                                        className="small"
+                                                        style={{
+                                                            color: "#d97706",
+                                                            marginTop: ".45rem",
+                                                            lineHeight: 1.5,
+                                                        }}
+                                                    >
+                                                        <i className="bi bi-info-circle" />
+                                                        {" "}No eligible photos are currently
+                                                        available. Upload a photo to the Raw
+                                                        Photo Library, confirm consent and
+                                                        complete the privacy review before
+                                                        using it in a flyer.
+                                                    </div>
+                                                )}
+
+                                            {selectedFlyerPhoto && (
+                                                <div
+                                                    style={{
+                                                        display: "flex",
+                                                        gap: ".65rem",
+                                                        alignItems: "center",
+                                                        marginTop: ".65rem",
+                                                        padding: ".55rem",
+                                                        background: "rgba(8,145,178,.07)",
+                                                        borderRadius: 8,
+                                                    }}
+                                                >
+                                                    {getFlyerPhotoUrl(selectedFlyerPhoto) ? (
+                                                        <img
+                                                            src={getFlyerPhotoUrl(
+                                                                selectedFlyerPhoto,
+                                                            )!}
+                                                            alt={getFlyerPhotoName(
+                                                                selectedFlyerPhoto,
+                                                            )}
+                                                            style={{
+                                                                width: 64,
+                                                                height: 64,
+                                                                objectFit: "cover",
+                                                                borderRadius: 7,
+                                                            }}
+                                                        />
+                                                    ) : (
+                                                        <span
+                                                            style={{
+                                                                width: 64,
+                                                                height: 64,
+                                                                borderRadius: 7,
+                                                                background: "rgba(8,145,178,.12)",
+                                                                display: "inline-flex",
+                                                                alignItems: "center",
+                                                                justifyContent: "center",
+                                                            }}
+                                                        >
+                                                            <i className="bi bi-image" />
+                                                        </span>
+                                                    )}
+
+                                                    <div style={{ minWidth: 0 }}>
+                                                        <div
+                                                            style={{
+                                                                fontWeight: 600,
+                                                                fontSize: ".8rem",
+                                                                overflowWrap: "anywhere",
+                                                            }}
+                                                        >
+                                                            {getFlyerPhotoName(
+                                                                selectedFlyerPhoto,
+                                                            )}
+                                                        </div>
+
+                                                        <div className="muted small">
+                                                            {formatCoreValue(
+                                                                selectedFlyerPhoto.core_value,
+                                                            )}
+                                                        </div>
+
+                                                        <div
+                                                            className="small"
+                                                            style={{ color: "#059669" }}
+                                                        >
+                                                            <i className="bi bi-check-circle" />
+                                                            {" "}Selected as flyer source
+                                                        </div>
+                                                    </div>
+                                                </div>
+                                            )}
+
+                                            <div
+                                                className="muted small"
                                                 style={{
-                                                    flex: "0 0 130px",
+                                                    marginTop: ".5rem",
+                                                    fontSize: ".75rem",
+                                                    lineHeight: 1.5,
                                                 }}
                                             >
-                                                <option value="portrait">
-                                                    Portrait
-                                                </option>
-                                                <option value="square">
-                                                    Square
-                                                </option>
-                                                <option value="landscape">
-                                                    Landscape
-                                                </option>
-                                            </select>
+                                                Only photos approved by the backend's
+                                                consent and privacy eligibility checks
+                                                should appear here. Leaving the selector
+                                                empty lets the backend choose an eligible
+                                                photo automatically.
+                                            </div>
                                         </div>
+                                    )}
 
-                                        {/* LOGO OPTION */}
+                                    {/* FLYER PURPOSE */}
+                                    {imageKind === "flyer" && (
+                                        <div style={{ marginBottom: ".7rem" }}>
+                                            <label
+                                                className="muted small"
+                                                style={{
+                                                    display: "block",
+                                                    marginBottom: ".3rem",
+                                                }}
+                                            >
+                                                What is this flyer for?
+                                            </label>
 
-                                        <label
-                                            className="small"
+                                            <select
+                                                value={imagePurpose}
+                                                onChange={(e) =>
+                                                    changePurpose(
+                                                        e.target.value as FlyerPurpose,
+                                                    )
+                                                }
+                                                style={{ width: "100%" }}
+                                            >
+                                                {FLYER_PURPOSES.map((p) => (
+                                                    <option key={p.id} value={p.id}>
+                                                        {p.label} — {p.description}
+                                                    </option>
+                                                ))}
+                                            </select>
+
+                                            {activePurpose && (
+                                                <div
+                                                    className="muted small"
+                                                    style={{
+                                                        marginTop: ".3rem",
+                                                        fontSize: ".75rem",
+                                                    }}
+                                                >
+                                                    <i
+                                                        className="bi bi-info-circle"
+                                                        style={{ marginRight: ".25rem" }}
+                                                    />
+                                                    Sets the CTA, tone and default layout.
+                                                    Override the layout below.
+                                                </div>
+                                            )}
+                                        </div>
+                                    )}
+
+                                    {/* DESIGN / STYLE + ASPECT */}
+                                    <div
+                                        className="row"
+                                        style={{
+                                            gap: ".5rem",
+                                            marginBottom: ".7rem",
+                                            flexWrap: "wrap",
+                                        }}
+                                    >
+                                        <select
+                                            value={imageStyle}
+                                            onChange={(e) =>
+                                                setImageStyle(e.target.value)
+                                            }
+                                            style={{
+                                                flex: "1 1 180px",
+                                                minWidth: 160,
+                                            }}
+                                        >
+                                            {(imageKind === "flyer"
+                                                ? FLYER_DESIGNS
+                                                : PHOTO_STYLES
+                                            ).map((s) => (
+                                                <option key={s.id} value={s.id}>
+                                                    {s.label}
+                                                </option>
+                                            ))}
+                                        </select>
+
+                                        <select
+                                            value={aspectRatio}
+                                            onChange={(e) =>
+                                                setAspectRatio(
+                                                    e.target.value as AspectRatio,
+                                                )
+                                            }
+                                            style={{ flex: "0 0 130px" }}
+                                        >
+                                            <option value="portrait">Portrait</option>
+                                            <option value="square">Square</option>
+                                            <option value="landscape">Landscape</option>
+                                        </select>
+                                    </div>
+
+                                    {/* LOGO OPTION */}
+                                    <label
+                                        className="small"
+                                        style={{
+                                            display: "inline-flex",
+                                            alignItems: "center",
+                                            gap: ".4rem",
+                                            marginBottom: ".7rem",
+                                        }}
+                                    >
+                                        <input
+                                            type="checkbox"
+                                            checked={addLogo}
+                                            onChange={(e) =>
+                                                setAddLogo(e.target.checked)
+                                            }
+                                        />
+                                        Add Healing Hearts logo on the left side
+                                    </label>
+
+                                    {/* GENERATE */}
+                                    <div
+                                        className="row"
+                                        style={{
+                                            gap: ".5rem",
+                                            flexWrap: "wrap",
+                                        }}
+                                    >
+                                        <button
+                                            type="button"
+                                            className="btn-sm"
+                                            onClick={generateImage}
+                                            disabled={
+                                                isBusy ||
+                                                !imageDescriptionValid ||
+                                                (imageKind === "flyer" &&
+                                                    flyerPhotosLoading)
+                                            }
                                             style={{
                                                 display: "inline-flex",
                                                 alignItems: "center",
-                                                gap: ".4rem",
-                                                marginBottom: ".7rem",
+                                                gap: ".35rem",
                                             }}
                                         >
-                                            <input
-                                                type="checkbox"
-                                                checked={addLogo}
-                                                onChange={(e) =>
-                                                    setAddLogo(e.target.checked)
-                                                }
-                                            />
-                                            Add Healing Hearts logo on the left side
-                                        </label>
-
-                                        {/* GENERATE */}
-
-                                        <div
-                                            className="row"
-                                            style={{
-                                                gap: ".5rem",
-                                                flexWrap: "wrap",
-                                            }}
-                                        >
-                                            <button
-                                                type="button"
-                                                className="btn-sm"
-                                                onClick={generateImage}
-                                                disabled={
-                                                    isBusy ||
-                                                    !imageDescriptionValid
-                                                }
-                                                style={{
-                                                    display: "inline-flex",
-                                                    alignItems: "center",
-                                                    gap: ".35rem",
-                                                }}
-                                            >
-                                                <i
-                                                    className={`bi ${generating
+                                            <i
+                                                className={`bi ${generating
                                                         ? "bi-hourglass-split"
                                                         : "bi-magic"
-                                                        }`}
-                                                />
+                                                    }`}
+                                            />
 
-                                                {generating
-                                                    ? "Generating…"
-                                                    : `Generate ${imageKind}`}
-                                            </button>
+                                            {generating
+                                                ? "Generating…"
+                                                : `Generate ${imageKind}`}
+                                        </button>
 
-                                            <button
-                                                type="button"
-                                                className="btn-sm"
-                                                onClick={shuffleDesign}
-                                                disabled={isBusy}
-                                                title="Pick a different layout variant"
-                                                style={{
-                                                    display: "inline-flex",
-                                                    alignItems: "center",
-                                                    gap: ".35rem",
-                                                }}
-                                            >
-                                                <i className="bi bi-shuffle" />
-                                                Shuffle design
-                                            </button>
-                                        </div>
+                                        <button
+                                            type="button"
+                                            className="btn-sm"
+                                            onClick={shuffleDesign}
+                                            disabled={isBusy}
+                                            title="Pick a different layout variant"
+                                            style={{
+                                                display: "inline-flex",
+                                                alignItems: "center",
+                                                gap: ".35rem",
+                                            }}
+                                        >
+                                            <i className="bi bi-shuffle" />
+                                            Shuffle design
+                                        </button>
                                     </div>
-                                )}
-                            </>
-
-                            {instagramNeedsMedia && (
-                                <div
-                                    className="small"
-                                    style={{
-                                        color: "#dc2626",
-                                        marginTop: ".4rem",
-                                    }}
-                                >
-                                    <i
-                                        className="bi bi-exclamation-triangle"
-                                        style={{ marginRight: ".3rem" }}
-                                    />
-                                    Instagram requires an image. Please upload
-                                    or generate one to continue.
                                 </div>
                             )}
                         </div>
 
-                        {/* PLATFORMS */}
+                        {/* INSTAGRAM VALIDATION */}
+                        {instagramNeedsMedia && (
+                            <div
+                                className="small"
+                                style={{
+                                    color: "#dc2626",
+                                    marginTop: ".4rem",
+                                }}
+                            >
+                                <i
+                                    className="bi bi-exclamation-triangle"
+                                    style={{ marginRight: ".3rem" }}
+                                />
+                                Instagram requires an image. Please upload or
+                                generate one to continue.
+                            </div>
+                        )}
 
+                        {/* PLATFORMS */}
                         <div className="form-row">
                             <label>Platforms</label>
 
@@ -1267,16 +1618,13 @@ PHOTO DESIGN INSTRUCTIONS:
                         </div>
 
                         {/* SCHEDULE */}
-
                         <div className="form-row">
                             <label>Schedule</label>
 
                             <input
                                 type="datetime-local"
                                 value={schedule}
-                                onChange={(e) =>
-                                    setSchedule(e.target.value)
-                                }
+                                onChange={(e) => setSchedule(e.target.value)}
                             />
 
                             <div
@@ -1288,7 +1636,9 @@ PHOTO DESIGN INSTRUCTIONS:
                             </div>
                         </div>
 
+                        {/* SAVE / SCHEDULE BUTTON */}
                         <button
+                            type="submit"
                             className="btn-primary"
                             disabled={!canSave}
                             style={{
@@ -1299,8 +1649,8 @@ PHOTO DESIGN INSTRUCTIONS:
                         >
                             <i
                                 className={`bi ${isBusy
-                                    ? "bi-arrow-repeat ag-spin"
-                                    : "bi-check2-circle"
+                                        ? "bi-arrow-repeat ag-spin"
+                                        : "bi-check2-circle"
                                     }`}
                             />
 
@@ -1313,8 +1663,7 @@ PHOTO DESIGN INSTRUCTIONS:
                     </form>
                 </div>
 
-                {/* PREVIEW */}
-
+                {/* PREVIEW CARD */}
                 <div className="card">
                     <div className="card-header">
                         <CardTitle
@@ -1334,8 +1683,7 @@ PHOTO DESIGN INSTRUCTIONS:
                 </div>
             </div>
 
-            {/* POSTS */}
-
+            {/* POSTS CARD */}
             <div className="card mt-2">
                 <div className="card-header">
                     <CardTitle
@@ -1418,20 +1766,14 @@ PHOTO DESIGN INSTRUCTIONS:
                                                         style={thumbImgStyle}
                                                     />
                                                 ) : (
-                                                    <span
-                                                        style={
-                                                            thumbPlaceholderStyle
-                                                        }
-                                                    >
+                                                    <span style={thumbPlaceholderStyle}>
                                                         <i className="bi bi-image" />
                                                     </span>
                                                 )}
 
                                                 <span>
                                                     {p.content.slice(0, 80)}
-                                                    {p.content.length > 80
-                                                        ? "…"
-                                                        : ""}
+                                                    {p.content.length > 80 ? "…" : ""}
                                                 </span>
                                             </div>
                                         </td>
@@ -1460,9 +1802,7 @@ PHOTO DESIGN INSTRUCTIONS:
                                                                 gap: ".25rem",
                                                             }}
                                                         >
-                                                            <i
-                                                                className={`bi ${m.icon}`}
-                                                            />
+                                                            <i className={`bi ${m.icon}`} />
                                                             {m.label}
                                                         </span>
                                                     );
@@ -1507,9 +1847,7 @@ PHOTO DESIGN INSTRUCTIONS:
                                                 <span>
                                                     <i
                                                         className="bi bi-pencil"
-                                                        style={{
-                                                            marginRight: ".3rem",
-                                                        }}
+                                                        style={{ marginRight: ".3rem" }}
                                                     />
                                                     Created{" "}
                                                     {new Date(
@@ -1593,12 +1931,8 @@ function PostPreview({
                                     borderRadius: 999,
                                     border: `1px solid ${isActive ? m.color : "var(--line)"
                                         }`,
-                                    background: isActive
-                                        ? m.soft
-                                        : "transparent",
-                                    color: isActive
-                                        ? m.color
-                                        : "inherit",
+                                    background: isActive ? m.soft : "transparent",
+                                    color: isActive ? m.color : "inherit",
                                     fontWeight: 600,
                                     fontSize: ".8rem",
                                     cursor: "pointer",
@@ -1614,15 +1948,9 @@ function PostPreview({
             )}
 
             {active === "instagram" ? (
-                <InstagramPreview
-                    content={content}
-                    mediaUrl={mediaUrl}
-                />
+                <InstagramPreview content={content} mediaUrl={mediaUrl} />
             ) : (
-                <FacebookPreview
-                    content={content}
-                    mediaUrl={mediaUrl}
-                />
+                <FacebookPreview content={content} mediaUrl={mediaUrl} />
             )}
         </div>
     );
@@ -1641,12 +1969,7 @@ function FacebookPreview({
                 <div style={avatarFb}>Y</div>
 
                 <div>
-                    <div
-                        style={{
-                            fontWeight: 600,
-                            fontSize: ".85rem",
-                        }}
-                    >
+                    <div style={{ fontWeight: 600, fontSize: ".85rem" }}>
                         Your Page
                     </div>
 
@@ -1721,12 +2044,7 @@ function InstagramPreview({
             <div style={previewHeader}>
                 <div style={avatarIg}>Y</div>
 
-                <div
-                    style={{
-                        fontWeight: 600,
-                        fontSize: ".85rem",
-                    }}
-                >
+                <div style={{ fontWeight: 600, fontSize: ".85rem" }}>
                     yourpage
                 </div>
             </div>
@@ -1788,9 +2106,7 @@ function InstagramPreview({
                         </span>
                     </>
                 ) : (
-                    <span className="muted small">
-                        Caption…
-                    </span>
+                    <span className="muted small">Caption…</span>
                 )}
             </div>
         </div>
@@ -1815,6 +2131,14 @@ const aiImageBox: CSSProperties = {
     background: "rgba(8,145,178,.06)",
     border: "1px solid rgba(8,145,178,.18)",
     borderRadius: 12,
+};
+
+const rawPhotoSelectorBox: CSSProperties = {
+    marginBottom: ".85rem",
+    padding: ".75rem",
+    borderRadius: 10,
+    background: "rgba(8,145,178,.055)",
+    border: "1px solid rgba(8,145,178,.2)",
 };
 
 const mediaWarningBox: CSSProperties = {
@@ -1849,7 +2173,6 @@ const mediaPreviewWrapper: CSSProperties = {
     background: "#f3f4f6",
 };
 
-// Preserve the complete generated image, regardless of its aspect ratio.
 const mediaPreviewImg: CSSProperties = {
     display: "block",
     width: "100%",

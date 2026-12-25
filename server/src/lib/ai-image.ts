@@ -14,16 +14,10 @@ const IMAGE_MODEL = process.env.OPENAI_IMAGE_MODEL || "gpt-image-2.6-sunburst";
 const TEXT_MODEL = process.env.OPENAI_MODEL || "gpt-4.1-mini";
 const BUCKET = process.env.MEDIA_BUCKET || "media";
 
-/**
- * Extract text from a Responses API result. The SDK exposes output_text, while
- * raw REST responses expose the text inside output[].content[].text. Supporting
- * both keeps this helper safe if the transport changes later.
- */
 function extractResponseText(data: any): string {
     if (typeof data?.output_text === "string" && data.output_text.trim()) {
         return data.output_text.trim();
     }
-
     const parts: string[] = [];
     for (const item of data?.output ?? []) {
         if (item?.type !== "message" || !Array.isArray(item.content)) continue;
@@ -36,7 +30,6 @@ function extractResponseText(data: any): string {
     return parts.join("\n").trim();
 }
 
-// Bumped from 0.15 → 0.16 to give the larger logo breathing room.
 const FOOTER_FRACTION = 0.16;
 
 export function imageGenEnabled(): boolean {
@@ -62,10 +55,6 @@ export type FlyerPurpose =
     | "program"
     | "general";
 
-// ─────────────────────────────────────────────────────────────────────────────
-// PLATFORM PRESETS — Facebook / Instagram post & story dimensions
-// ─────────────────────────────────────────────────────────────────────────────
-
 export type PlatformPreset =
     | "facebook_post"
     | "facebook_post_square"
@@ -76,11 +65,7 @@ export type PlatformPreset =
 
 export const PLATFORM_PRESETS: Record<
     PlatformPreset,
-    {
-        aspectRatio: AspectRatio;
-        size: NonNullable<ImageGenOptions["size"]>;
-        label: string;
-    }
+    { aspectRatio: AspectRatio; size: NonNullable<ImageGenOptions["size"]>; label: string }
 > = {
     facebook_post: { aspectRatio: "landscape", size: "1536x1024", label: "Facebook Post (1.91:1)" },
     facebook_post_square: { aspectRatio: "square", size: "1024x1024", label: "Facebook Post (1:1)" },
@@ -89,8 +74,6 @@ export const PLATFORM_PRESETS: Record<
     instagram_post_portrait: { aspectRatio: "portrait", size: "1024x1536", label: "Instagram Post (4:5)" },
     instagram_story: { aspectRatio: "portrait", size: "1024x1536", label: "Instagram Story (9:16)" },
 };
-
-type SharpOverlay = { input: Buffer | string; top?: number; left?: number };
 
 export interface ImageGenOptions {
     prompt: string;
@@ -111,11 +94,18 @@ export interface ImageGenOptions {
         buffer: Buffer;
         mimeType: "image/png" | "image/jpeg" | "image/webp" | "image/gif";
     };
+    /**
+     * Actual photograph from the Raw Photo Library (core values) to use as the
+     * flyer's photographic element. When present, the AI MUST use this exact
+     * photograph and compose typography/branding around it. Never generated.
+     */
+    sourcePhoto?: {
+        buffer: Buffer;
+        mimeType: "image/png" | "image/jpeg" | "image/webp" | "image/gif";
+        altText?: string;
+        caption?: string;
+    };
 }
-
-// ─────────────────────────────────────────────────────────────────────────────
-// CONTENT MODEL OUTPUT
-// ─────────────────────────────────────────────────────────────────────────────
 
 export interface StructuredContent {
     kicker?: string;
@@ -137,11 +127,6 @@ export type FlyerElement =
     | "venue"
     | "website"
     | "tagline";
-
-// ─────────────────────────────────────────────────────────────────────────────
-// PURPOSE PRESETS — CTAs upgraded to encourage meaningful engagement
-// (examples avoid the banned-phrase list used by the copy model)
-// ─────────────────────────────────────────────────────────────────────────────
 
 interface PurposeSpec {
     label: string;
@@ -179,7 +164,8 @@ const PURPOSES: Record<FlyerPurpose, PurposeSpec> = {
     },
     program: {
         label: "Program Overview",
-        contentHint: "explain a specific program or service; informative, feature-focused; what it is, who it helps, how to access",
+        contentHint:
+            "explain a specific program or service; informative, feature-focused; what it is, who it helps, how to access",
         ctaExamples: "Explore the Program · Learn More · Enroll Today · See How It Works",
     },
     general: {
@@ -188,10 +174,6 @@ const PURPOSES: Record<FlyerPurpose, PurposeSpec> = {
         ctaExamples: "Learn More · Get Involved · Contact Us · Reach Out",
     },
 };
-
-// ─────────────────────────────────────────────────────────────────────────────
-// CREATIVE VARIANCE POOLS
-// ─────────────────────────────────────────────────────────────────────────────
 
 const CREATIVE_ANGLES = [
     "POST OPENING VARIATION RULES:",
@@ -210,7 +192,7 @@ const CREATIVE_ANGLES = [
     "- Avoid using the same opening style in consecutive posts whenever possible.",
     "- Do not force emotional hooks, questions, statistics, stories, or invitations into content where they don't fit.",
     "- Never fabricate names, locations, statistics, personal experiences, testimonials, or event details.",
-    "- Keep the opening natural, relevant, engaging, and consistent with the compassionate voice of HH Healing Hearts Inc."
+    "- Keep the opening natural, relevant, engaging, and consistent with the compassionate voice of HH Healing Hearts Inc.",
 ];
 
 const CREATIVE_TONES = [
@@ -230,102 +212,66 @@ const CREATIVE_TONES = [
     "- Match the tone to the subject. Sensitive topics such as grief, trauma, and personal struggles require particular care.",
     "- Never force excitement into serious messages or urgency into ordinary announcements.",
     "- Avoid exaggerated emotions, artificial enthusiasm, manipulative language, and unsupported promises.",
-    "- Maintain the compassionate, respectful, and trustworthy identity of HH Healing Hearts Inc."
+    "- Maintain the compassionate, respectful, and trustworthy identity of HH Healing Hearts Inc.",
 ];
-
-// ─────────────────────────────────────────────────────────────────────────────
-// MOOD PRESETS
-// ─────────────────────────────────────────────────────────────────────────────
 
 const MOOD_HINTS: Record<ImageMood, string> = {
     celebratory:
         "Joyful, bright, upward momentum, raised hands or open gestures, genuine smiles, festive but tasteful atmosphere. Avoid cliché confetti effects.",
-
     contemplative:
         "Quiet atmosphere, soft window light, gentle gestures, reflective postures, intimate framing, subtle emotional depth.",
-
-    warm:
-        "Welcoming, human-centred, approachable atmosphere, open body language, natural human interaction, soft daylight, inviting composition.",
-
+    warm: "Welcoming, human-centred, approachable atmosphere, open body language, natural human interaction, soft daylight, inviting composition.",
     urgent:
         "Direct gaze, crisp high contrast, action-oriented framing, strong headline energy, clear visual hierarchy, purposeful composition. Communicate urgency without creating fear or panic.",
-
     dignified:
         "Poised, respectful, editorial gravitas, timeless composition, restrained colour palette, thoughtful visual balance, understated elegance.",
-
     hopeful:
-        "Golden warm light, forward-looking gaze, sunrise palette overtones, calm upward composition, gentle optimism, and a sense of possibility."
+        "Golden warm light, forward-looking gaze, sunrise palette overtones, calm upward composition, gentle optimism, and a sense of possibility.",
 };
-
-// ─────────────────────────────────────────────────────────────────────────────
-// PHOTO STYLES
-// ─────────────────────────────────────────────────────────────────────────────
 
 const PHOTO_STYLES: Record<string, { label: string; hint: string }> = {
     warm: {
         label: "Warm documentary",
-        hint: "authentic documentary photography; warm natural window light; candid human interactions; 50mm-equivalent lens; shallow depth of field; subtle Kodak Portra 400-inspired colour grading; natural skin tones; emotionally genuine moments"
+        hint: "authentic documentary photography; warm natural window light; candid human interactions; 50mm-equivalent lens; shallow depth of field; subtle Kodak Portra 400-inspired colour grading; natural skin tones; emotionally genuine moments",
     },
-
     studio: {
         label: "Studio portrait",
-        hint: "professional studio portrait photography; seamless warm cream backdrop; softbox key lighting with subtle rim light; 85mm-equivalent portrait lens; natural skin texture; relaxed expressions; elegant and timeless composition"
+        hint: "professional studio portrait photography; seamless warm cream backdrop; softbox key lighting with subtle rim light; 85mm-equivalent portrait lens; natural skin texture; relaxed expressions; elegant and timeless composition",
     },
-
     lifestyle: {
         label: "Lifestyle candid",
-        hint: "natural lifestyle documentary photography; spontaneous candid moments; genuine laughter and human connection; 35mm-equivalent lens; softly blurred background; warm natural colour grading; authentic everyday environments"
+        hint: "natural lifestyle documentary photography; spontaneous candid moments; genuine laughter and human connection; 35mm-equivalent lens; softly blurred background; warm natural colour grading; authentic everyday environments",
     },
-
     editorial: {
         label: "Editorial magazine",
-        hint: "high-end editorial magazine photography; wide cinematic composition; sophisticated muted colour grading with warm cream and natural green tones; rule-of-thirds composition; balanced negative space; professional visual storytelling"
+        hint: "high-end editorial magazine photography; wide cinematic composition; sophisticated muted colour grading with warm cream and natural green tones; rule-of-thirds composition; balanced negative space; professional visual storytelling",
     },
-
     outdoor: {
         label: "Outdoor golden hour",
-        hint: "natural outdoor portrait photography during golden hour; warm directional sunlight; subtle rim lighting; 85mm-equivalent portrait lens; gentle atmospheric lens flare; natural skin tones; peaceful outdoor setting"
+        hint: "natural outdoor portrait photography during golden hour; warm directional sunlight; subtle rim lighting; 85mm-equivalent portrait lens; gentle atmospheric lens flare; natural skin tones; peaceful outdoor setting",
     },
-
     "flat-lay": {
         label: "Flat lay / still life",
-        hint: "professional overhead flat-lay photography; warm cream linen backdrop; soft directional natural lighting; carefully arranged meaningful everyday objects; subtle shadows; elegant editorial styling; clean balanced composition"
-    }
+        hint: "professional overhead flat-lay photography; warm cream linen backdrop; soft directional natural lighting; carefully arranged meaningful everyday objects; subtle shadows; elegant editorial styling; clean balanced composition",
+    },
 };
 
 const PHOTO_FRAMINGS: string[] = [
     "wide environmental portrait with generous negative space for text placement, subject positioned using the rule of thirds",
-
     "medium two-shot of people connecting naturally, authentic interaction, shallow depth of field, balanced composition",
-
     "intimate close-up candid moment of human connection, natural facial expressions, subtle emotional detail, softly blurred background",
-
     "overhead flat-lay of meaningful everyday objects, carefully arranged composition, soft directional lighting, delicate natural shadows",
-
     "slightly low-angle portrait against a soft natural backdrop, confident yet approachable posture, balanced perspective",
-
     "intimate detail shot of hands, meaningful gestures, natural textures, and craftsmanship, with soft directional light",
-
     "three-quarter environmental portrait showing the subject within a meaningful setting, contextual background, natural perspective",
-
     "wide documentary-style community scene capturing genuine interaction, environmental context, and natural human movement",
-
     "over-the-shoulder composition showing a meaningful interaction, authentic perspective, and subtle background depth",
-
     "side-profile portrait near a window, soft natural light, reflective expression, and understated emotional atmosphere",
-
     "eye-level portrait with direct but approachable eye contact, natural posture, and uncluttered background",
-
     "silhouette composition against warm natural light, thoughtful framing, and subtle visual storytelling",
-
     "asymmetrical editorial composition with intentional negative space, refined visual hierarchy, and balanced subject placement",
-
-    "medium-wide group portrait capturing authentic community connection, relaxed body language, and natural expressions"
+    "medium-wide group portrait capturing authentic community connection, relaxed body language, and natural expressions",
 ];
-// ─────────────────────────────────────────────────────────────────────────────
-// SCENE DIVERSITY DIMENSIONS
-// ─────────────────────────────────────────────────────────────────────────────
-
 
 const SCENE_DIMENSIONS = {
     age: [
@@ -340,7 +286,6 @@ const SCENE_DIMENSIONS = {
         "families with young children",
         "a diverse mixed-age group spanning 20s to 70s",
     ],
-
     activity: [
         "planting seedlings together in prepared soil",
         "serving warm food to community members",
@@ -368,7 +313,6 @@ const SCENE_DIMENSIONS = {
         "supporting someone through a difficult moment",
         "celebrating a community achievement with a group",
     ],
-
     setting: [
         "a sunlit community kitchen with stainless-steel counters",
         "a leafy neighbourhood park beneath mature trees",
@@ -395,7 +339,6 @@ const SCENE_DIMENSIONS = {
         "an outdoor community event space",
         "a peaceful walking trail surrounded by greenery",
     ],
-
     season: [
         "mid-spring with fresh green leaves and gentle sunlight",
         "high summer with bright natural light and long shadows",
@@ -408,7 +351,6 @@ const SCENE_DIMENSIONS = {
         "a tropical rainy season with lush green surroundings",
         "a mild temperate season with fresh vegetation",
     ],
-
     clothing: [
         "casual denim and cotton in individual muted tones",
         "sweaters and light jackets in warm seasonal colours",
@@ -421,7 +363,6 @@ const SCENE_DIMENSIONS = {
         "simple professional attire for volunteers and community workers",
         "weather-appropriate clothing with natural, coordinated colours",
     ],
-
     camera: [
         "eye-level natural mid-shot",
         "slightly low-angle portrait emphasizing dignity",
@@ -435,7 +376,6 @@ const SCENE_DIMENSIONS = {
         "balanced group composition with natural depth",
         "wide environmental portrait with generous negative space",
     ],
-
     peopleCount: [
         "a single person",
         "two people having a meaningful conversation",
@@ -445,7 +385,6 @@ const SCENE_DIMENSIONS = {
         "a small family group",
         "a diverse intergenerational group",
     ],
-
     timeOfDay: [
         "early morning",
         "mid-morning",
@@ -457,7 +396,6 @@ const SCENE_DIMENSIONS = {
         "early evening",
         "dusk with soft ambient light",
     ],
-
     emotion: [
         "quiet focus",
         "genuine shared laughter",
@@ -474,7 +412,6 @@ const SCENE_DIMENSIONS = {
         "peaceful optimism",
         "compassionate attentiveness",
     ],
-
     bodyLanguage: [
         "leaning toward each other during conversation",
         "working shoulder to shoulder",
@@ -489,7 +426,6 @@ const SCENE_DIMENSIONS = {
         "sitting comfortably in thoughtful conversation",
         "offering practical help with open body language",
     ],
-
     weather: [
         "clear blue sky",
         "soft overcast daylight",
@@ -500,53 +436,7 @@ const SCENE_DIMENSIONS = {
         "soft morning mist",
         "bright sunshine with natural shadows",
     ],
-
-    // Additional dimensions for greater scene diversity.
-
-    diversity: [
-        "a naturally diverse group of people with varied appearances and backgrounds",
-        "a community group representing different generations",
-        "individuals with varied personal styles and appearances",
-        "a balanced mix of different ages and abilities",
-        "a culturally diverse group interacting naturally",
-    ],
-
-    environmentDetails: [
-        "natural plants and greenery",
-        "simple handmade decorations",
-        "wooden furniture and everyday objects",
-        "subtle community artwork",
-        "books and educational materials",
-        "practical volunteer supplies",
-        "natural fabrics and textured surfaces",
-        "realistic everyday household details",
-        "subtle signs of an active community space",
-    ],
-
-    composition: [
-        "balanced visual composition with natural negative space",
-        "rule-of-thirds framing",
-        "layered foreground and background depth",
-        "asymmetrical editorial composition",
-        "intimate framing focused on human interaction",
-        "wide storytelling composition showing environmental context",
-    ],
-
-    visualAuthenticity: [
-        "photorealistic human anatomy and natural proportions",
-        "realistic hands and anatomically correct fingers",
-        "natural skin texture without excessive retouching",
-        "believable facial expressions and body movements",
-        "realistic environmental lighting and shadows",
-        "authentic documentary photography rather than staged advertising",
-    ],
 };
-
-
-// ─────────────────────────────────────────────────────────────────────────────
-// HELPERS
-// ─────────────────────────────────────────────────────────────────────────────
-
 
 function resolveSeed(opts: ImageGenOptions): string {
     const base = opts.variantSeed?.trim() || opts.prompt;
@@ -586,10 +476,6 @@ function aspectGuidance(a: AspectRatio): string {
             return "square composition; single central focal point; symmetric margins on all sides";
     }
 }
-
-// ─────────────────────────────────────────────────────────────────────────────
-// SCENE DIVERSITY BLOCK
-// ─────────────────────────────────────────────────────────────────────────────
 
 function buildSceneDiversityBlock(seed: string): string {
     const age = pickFrom(SCENE_DIMENSIONS.age, seed, "age");
@@ -634,27 +520,14 @@ CASTING RULES — STRICT:
 VARIETY MANDATE:
 These scene details are specific to this image generation. Do not replace them with generic nonprofit imagery or familiar stock-photo compositions.
 
-The previous flyer used:
-- Cast size: medium group
-- Time of day: mid-afternoon
-- Emotion: quiet focus
-- Body language: working side by side
-
-Avoid repeating that combination. Make this generation visibly different in its group arrangement, atmosphere, activity, and composition.
-
 Do not default to diverse volunteers in matching T-shirts smiling in a park. Follow the supplied scene direction, preserve the individuality of every subject, and create a believable documentary-style moment.
 
 FINAL REQUIREMENT:
 The generated image must communicate a real moment unfolding naturally, not a staged promotional photograph.`;
 }
 
-// ─────────────────────────────────────────────────────────────────────────────
-// HUMAN COPY RULES (shared with flyer copy + regeneration)
-// ─────────────────────────────────────────────────────────────────────────────
-
 const HUMAN_COPY_RULES = [
     `HUMAN COPY RULES (STRICT — FOLLOW EVERY RULE):`,
-
     `- Write like a real, thoughtful person, not a marketing bot, corporate brochure, or AI assistant.`,
     `- Use natural contractions where appropriate ("we're", "you'll", "it's", "that's").`,
     `- Vary sentence length, rhythm, openings, and paragraph structure. Let some sentences be short and direct.`,
@@ -682,10 +555,6 @@ const HUMAN_COPY_RULES = [
     `FINAL QUALITY CHECK:`,
     `Before returning the copy, check that it sounds human, respects the supplied facts, contains no invented details, avoids every banned phrase, and communicates the intended message clearly.`,
 ].join("\n");
-
-// ─────────────────────────────────────────────────────────────────────────────
-// CONTENT STRUCTURING
-// ─────────────────────────────────────────────────────────────────────────────
 
 async function structureContent(
     prompt: string,
@@ -745,7 +614,9 @@ INSTRUCTIONS:
 - Follow the requested purpose, audience, tone, and intended message.
 - Do not invent names, dates, locations, statistics, contact details, or organizational claims.
 - If essential information is missing, avoid making assumptions or presenting invented details as facts.
-- Keep the copy concise, natural, engaging, and suitable for a visual flyer.`; try {
+- Keep the copy concise, natural, engaging, and suitable for a visual flyer.`;
+
+    try {
         const res = await fetch(`${OPENAI_BASE}/responses`, {
             method: "POST",
             headers: {
@@ -912,7 +783,9 @@ Return ONLY the JSON object.`,
         });
         const data: any = await res.json().catch(() => ({}));
         if (!res.ok || data?.error) {
-            throw new Error(data?.error?.message || `OpenAI text generation failed (${res.status})`);
+            throw new Error(
+                data?.error?.message || `OpenAI text generation failed (${res.status})`,
+            );
         }
         const text = extractResponseText(data);
         if (!text) {
@@ -931,8 +804,12 @@ Return ONLY the JSON object.`,
             cta: parsed.cta ? String(parsed.cta).trim().slice(0, 32) : undefined,
             date: parsed.date ? String(parsed.date).trim().slice(0, 60) : undefined,
             venue: parsed.venue ? String(parsed.venue).trim().slice(0, 60) : undefined,
-            website: parsed.website ? String(parsed.website).trim().slice(0, 80) : BRAND.website,
-            tagline: parsed.tagline ? String(parsed.tagline).trim().slice(0, 120) : BRAND.tagline,
+            website: parsed.website
+                ? String(parsed.website).trim().slice(0, 80)
+                : BRAND.website,
+            tagline: parsed.tagline
+                ? String(parsed.tagline).trim().slice(0, 120)
+                : BRAND.tagline,
         };
     } catch (e) {
         console.warn("[AI-IMAGE] structuring failed, using fallback", e);
@@ -945,43 +822,29 @@ Return ONLY the JSON object.`,
     }
 }
 
-// ─────────────────────────────────────────────────────────────────────────────
-// AI FLYER PROMPT
-// ─────────────────────────────────────────────────────────────────────────────
 const FLYER_LAYOUT_HINTS: string[] = [
-    // Split compositions
     "photo fills the RIGHT half; all text sits on the LEFT half on a solid warm cream panel",
     "photo fills the LEFT half; headline and supporting text occupy the RIGHT half on cream",
     "editorial split — narrow text column on the left, tall documentary photo column on the right, separated by a fine gold hairline",
     "asymmetric composition — photograph offset to one side, generous cream negative space opposite for headline and details",
     "diagonal split — photograph occupies the upper-left section; clean cream text area fills the lower-right",
-
-    // Full-bleed photography
     "full-bleed documentary photograph with a cream text card overlaid on the lower portion and a subtle shadow",
     "full-bleed photograph with a soft dark-to-transparent gradient along the bottom third for readable cream typography",
     "full-bleed photograph with a warm cream-to-transparent gradient along the bottom third; headline and CTA positioned over the gradient",
     "cinematic full-bleed photograph with a compact translucent text panel positioned away from the subject's face",
-
-    // Framed photography
     "large rounded rectangular photograph at the top; headline, supporting copy, details and CTA arranged below on cream",
     "circular photograph window near the top-center; balanced headline and supporting text beneath",
     "elegant centred portrait inside a fine decorative gold double border; headline and event details below the frame",
     "arched photograph window at the top with an organic curved transition into the cream text area",
     "two-photo editorial composition with one dominant image and one small supporting image",
-
-    // Editorial and magazine
     "magazine cover composition — oversized serif headline in the upper-left over a carefully selected photographic area; compact information strip at the bottom",
     "photo band across the middle third; headline above, supporting details and CTA below",
     "editorial poster with an oversized headline, small introductory kicker, central documentary photograph and compact footer",
     "minimal poster — one striking photograph, one prominent headline, and a small information section",
     "asymmetric magazine layout with an oversized headline, carefully aligned text blocks and restrained photographic framing",
-
-    // Modular compositions
     "bento grid — rounded photo card in the upper-left, large headline card in the upper-right, and a wide CTA card along the bottom",
     "stacked modular cards on cream with one dominant photograph, a compact details card and a clearly visible CTA",
     "two-column information layout — photograph above or beside a neatly structured date, venue and supporting information section",
-
-    // Minimal compositions
     "centred editorial composition — photograph above, centred headline below, minimal supporting information and a restrained CTA",
     "Swiss grid composition — left-aligned typography, carefully aligned photograph and generous negative space",
     "minimal typographic poster with a small photographic accent, large headline and clean footer",
@@ -989,81 +852,45 @@ const FLYER_LAYOUT_HINTS: string[] = [
 
 const FLYER_STYLE_HINTS: string[] = [
     "minimal Scandinavian — generous whitespace, quiet elegance, warm cream surfaces and thin hairline rules",
-
     "bold editorial magazine — high-contrast serif headline, strong typographic hierarchy and confident photographic composition",
-
     "warm romantic — soft cream paper, restrained gold accents, elegant decorative serif headline and gentle visual details",
-
     "modern geometric — rounded card shapes, contemporary sans-serif typography, balanced geometric accents and offset circles",
-
     "dark dramatic — deep forest-green or crimson background, refined gold hairlines, warm cream typography and cinematic contrast",
-
     "vintage emblem — circular visual motif, ornamental serif typography, subtle paper texture and carefully balanced symmetry",
-
     "photojournalism poster — documentary photography, powerful headline, purposeful contrast and authentic human moments",
-
     "contemporary bento — soft rounded cards on warm cream, clear information hierarchy and generous spacing",
-
     "Swiss minimalism — structured 12-column grid, thin rules, precise alignment and clean left-aligned sans-serif typography",
-
     "luxury stationery — warm cream paper, fine gold framing, refined centred typography and understated sophistication",
-
     "organic modern — arch-shaped photographic framing, rounded contemporary typography and warm approachable colours",
-
     "art deco — geometric gold accents, vertically structured serif typography, elegant symmetry and refined ornamental details",
-
     "modern nonprofit editorial — authentic documentary photography, warm neutral palette, confident typography and human-centred design",
-
     "soft contemporary — delicate curves, muted earth tones, subtle shadows, refined typography and approachable visual balance",
-
     "classic institutional — structured editorial layout, timeless serif typography, restrained accents and strong information hierarchy",
-
     "creative community poster — expressive typography, authentic community photography, layered graphic elements and energetic composition",
-
     "minimal luxury editorial — oversized refined typography, restrained metallic details, generous whitespace and carefully controlled contrast",
-
     "warm documentary editorial — natural photography, tactile paper-inspired backgrounds, subtle typography and genuine human storytelling",
 ];
 
 const FLYER_DECOR_HINTS: string[] = [
     "single fine gold hairline divider between header and body",
-
     "small understated heart motif used as a visual anchor",
-
     "thin gold frame with softly rounded corners",
-
     "subtle decorative circle behind the CTA",
-
     "double gold rule above the CTA",
-
     "tiny gold star accents placed sparingly near the corners",
-
     "small crimson rectangular accent along one edge",
-
     "subtle natural paper texture in the background",
-
     "no decorations — pure typography and photography",
-
     "small ornamental gold corner details",
-
     "fine curved gold line connecting two visual sections",
-
     "small circular organization emblem positioned in the footer",
-
     "subtle botanical line illustration in one empty corner",
-
     "soft translucent geometric shape behind the headline",
-
     "thin gold outline around the photograph",
-
     "small gold dot pattern used sparingly as a background accent",
-
     "minimal gold separator beneath the kicker",
-
     "restrained organic linework around the photograph",
-
     "small elegant gold quotation-mark motif",
-
     "softly rounded cream information card with a delicate shadow",
 ];
 
@@ -1081,6 +908,7 @@ function buildAIFlyerPrompt(
     const moodHint = MOOD_HINTS[opts.mood ?? "warm"];
     const photoStyleKey = (opts.design || opts.style || "warm").toLowerCase();
     const photoStyle = PHOTO_STYLES[photoStyleKey] ?? PHOTO_STYLES.warm;
+    const hasSourcePhoto = Boolean(opts.sourcePhoto?.buffer?.length);
 
     const textLines: string[] = [];
     if (content.kicker) textLines.push(`- Kicker (small all-caps, gold): "${content.kicker}"`);
@@ -1089,8 +917,41 @@ function buildAIFlyerPrompt(
     if (content.date) textLines.push(`- Date (bold sans-serif, crimson-red): "${content.date}"`);
     if (content.venue) textLines.push(`- Venue (humanist sans-serif, ink-black): "${content.venue}"`);
     if (content.cta) textLines.push(`- CTA button (rounded pill, crimson fill, white bold text): "${content.cta}"`);
-    textLines.push(`- Website (bold sans-serif, crimson-red, lowercase, no underline): "${content.website ?? BRAND.website}"`);
-    textLines.push(`- Tagline (italic serif, ink-black, below the website): "${content.tagline ?? BRAND.tagline}"`);
+    textLines.push(
+        `- Website (bold sans-serif, crimson-red, lowercase, no underline): "${content.website ?? BRAND.website}"`,
+    );
+    textLines.push(
+        `- Tagline (italic serif, ink-black, below the website): "${content.tagline ?? BRAND.tagline}"`,
+    );
+
+    const sceneBlock = hasSourcePhoto
+        ? [
+            `PHOTOGRAPH HANDLING — USE THE PROVIDED PHOTOGRAPH`,
+            `The first image input is an ACTUAL photograph from HH Healing Hearts Inc.'s Raw Photo Library.`,
+            `Use that EXACT photograph as the photographic element of this flyer.`,
+            ``,
+            `STRICT RULES:`,
+            `- Do NOT generate new people, new faces, new scenes, or replacement photography.`,
+            `- Preserve the provided photograph's subjects, faces, clothing, poses, expressions, and authenticity.`,
+            `- You may crop, scale, reposition, or apply subtle colour treatment to the provided photograph within the flyer layout.`,
+            `- Keep the photograph recognizably the same image after treatment.`,
+            `- The flyer design (typography, layout, branding, decorations, CTA, footer) must be composed AROUND or OVER the provided photograph.`,
+            `- The provided photograph must remain the visual hero of the flyer.`,
+            `- Do not invent a beneficiary story, quote, statistic, or claim not supported by the supplied content.`,
+            `- Treat the provided photograph with dignity. Do not alter faces, skin tones, or body shapes.`,
+            opts.sourcePhoto?.caption || opts.sourcePhoto?.altText
+                ? `\nPHOTO CONTEXT (for typography and copy alignment only — never render as separate text):\n${(opts.sourcePhoto.caption || opts.sourcePhoto.altText || "").slice(0, 600)}`
+                : "",
+        ]
+            .filter(Boolean)
+            .join("\n")
+        : buildSceneDiversityBlock(seed);
+
+    const avoidBlock = hasSourcePhoto
+        ? `AVOID (any of these is a failure):
+no misspelled words, no duplicated text, no upside-down text, no lorem ipsum, no placeholder text, no watermark, no signature, no attempt to draw a logo, no clip art, no cheap gradients, no neon, no black backgrounds, no fisheye, no tilt-shift, no heavy HDR, no oversaturation, no orange-and-teal grade, no replacing the provided photograph with generated content, no altering the faces or identities of the people in the provided photograph.`
+        : `AVOID (any of these is a failure):
+no misspelled words, no duplicated text, no upside-down text, no lorem ipsum, no placeholder text, no watermark, no signature, no attempt to draw a logo, no clip art, no stock-photo clichés, no matching uniforms or branded t-shirts, no posed "smiling at camera" volunteers, no cheap gradients, no neon, no black backgrounds, no fisheye, no tilt-shift, no heavy HDR, no oversaturation, no orange-and-teal grade.`;
 
     return [
         brandGuide(),
@@ -1102,8 +963,7 @@ function buildAIFlyerPrompt(
 
         `FLYER PURPOSE: ${purposeSpec.label} — ${purposeSpec.contentHint}.`,
 
-        // Scene direction comes FIRST so it outranks the theme line below.
-        buildSceneDiversityBlock(seed),
+        sceneBlock,
 
         `DESIGN DIRECTION — pick this specific aesthetic and stay consistent:
 - Overall aesthetic: ${styleHint}
@@ -1112,10 +972,10 @@ function buildAIFlyerPrompt(
 
         `MOOD: ${moodHint}.`,
 
-        `PHOTOGRAPHY STYLE: ${photoStyle.hint}.`,
+        hasSourcePhoto
+            ? `PHOTOGRAPHY STYLE: The provided photograph is used as-is (with crop and colour treatment only). Do not replace it.`
+            : `PHOTOGRAPHY STYLE: ${photoStyle.hint}.`,
 
-        // Demoted from "verbatim subject" → "theme context". This is what
-        // stops the same literal scene being re-rendered every call.
         `THEME (context only — do NOT copy the literal scene; preserve proper nouns only):\n${opts.prompt.trim()}`,
 
         `TEXT TO RENDER — spell each line EXACTLY as written, one occurrence only, no duplication:
@@ -1146,14 +1006,9 @@ ${textLines.join("\n")}`,
         `NO text, NO CTA, NO photo content, NO decoration, NO borders inside the reserved bottom zone. ` +
         `The website + tagline lines should appear roughly 68–84% down the canvas so they are never clipped by the footer overlay.`,
 
-        `AVOID (any of these is a failure):
-no misspelled words, no duplicated text, no upside-down text, no lorem ipsum, no placeholder text, no watermark, no signature, no attempt to draw a logo, no clip art, no stock-photo clichés, no matching uniforms or branded t-shirts, no posed "smiling at camera" volunteers, no cheap gradients, no neon, no black backgrounds, no fisheye, no tilt-shift, no heavy HDR, no oversaturation, no orange-and-teal grade.`,
+        avoidBlock,
     ].join("\n\n");
 }
-
-// ─────────────────────────────────────────────────────────────────────────────
-// AI PHOTO PROMPT
-// ─────────────────────────────────────────────────────────────────────────────
 
 function buildPhotoPrompt(
     opts: ImageGenOptions,
@@ -1184,7 +1039,6 @@ Produce one complete photographic composition, not multiple images, a collage, a
 
 The photograph must look like a professionally captured real-world image.`,
 
-        // SCENE DIRECTION — highest priority for photographic content.
         buildSceneDiversityBlock(seed),
 
         `PHOTOGRAPHY DIRECTION (${style.label}):
@@ -1317,11 +1171,6 @@ Produce ONE photograph only, with absolutely no generated text or branding.`,
 // OPENAI IMAGE CALL
 // ─────────────────────────────────────────────────────────────────────────────
 
-/**
- * Retry transient network failures and temporary upstream errors. ECONNRESET
- * is commonly transient, so a single dropped TLS connection should not fail
- * the whole flyer-generation request immediately.
- */
 async function fetchWithRetry(
     url: string,
     init: RequestInit,
@@ -1343,7 +1192,9 @@ async function fetchWithRetry(
         }
 
         const delayMs = 700 * attempt;
-        console.warn(`[AI-IMAGE] Temporary request failure; retrying (${attempt}/${attempts}) in ${delayMs}ms`);
+        console.warn(
+            `[AI-IMAGE] Temporary request failure; retrying (${attempt}/${attempts}) in ${delayMs}ms`,
+        );
         await new Promise((resolve) => setTimeout(resolve, delayMs));
     }
 
@@ -1362,9 +1213,6 @@ async function callOpenAI(
     let requestBody: Record<string, unknown> = { ...body };
 
     if (hasReference && referenceImage) {
-        // Normalize EXIF orientation and convert supported uploads (including
-        // GIF) to a single PNG frame. Keep the longest edge within 4096 px to
-        // avoid sending unnecessarily huge source images to the image API.
         const normalized = await sharp(referenceImage.buffer, { animated: false })
             .rotate()
             .resize({ width: 4096, height: 4096, fit: "inside", withoutEnlargement: true })
@@ -1373,9 +1221,11 @@ async function callOpenAI(
 
         requestBody = {
             ...requestBody,
-            images: [{
-                image_url: `data:image/png;base64,${normalized.toString("base64")}`,
-            }],
+            images: [
+                {
+                    image_url: `data:image/png;base64,${normalized.toString("base64")}`,
+                },
+            ],
         };
     }
 
@@ -1394,377 +1244,304 @@ async function callOpenAI(
         data = responseText ? JSON.parse(responseText) : {};
     } catch {
         throw new Error(
-            `OpenAI image ${hasReference ? "editing" : "generation"} returned invalid JSON (HTTP ${res.status}): ${responseText.slice(0, 500)}`,
+            `OpenAI image ${hasReference ? "edit" : "generation"} returned non-JSON (${res.status}): ${responseText.slice(0, 300)}`,
         );
     }
 
     if (!res.ok || data?.error) {
-        const message = data?.error?.message || data?.message || responseText.slice(0, 1000);
         throw new Error(
-            `OpenAI image ${hasReference ? "editing" : "generation"} failed (HTTP ${res.status}): ${message}`,
+            data?.error?.message || `OpenAI image request failed (${res.status})`,
         );
     }
 
-    const item = data?.data?.[0];
-    if (!item) {
-        throw new Error(`OpenAI image ${hasReference ? "editing" : "generation"} returned no image data.`);
+    const b64 = data?.data?.[0]?.b64_json;
+    if (typeof b64 !== "string" || !b64.length) {
+        throw new Error("OpenAI image response contained no image data.");
     }
 
-    if (typeof item.b64_json === "string" && item.b64_json.length > 0) {
-        return Buffer.from(item.b64_json, "base64");
-    }
-
-    if (typeof item.url === "string" && item.url.length > 0) {
-        const imageResponse = await fetchWithRetry(item.url, { method: "GET" });
-        if (!imageResponse.ok) {
-            throw new Error(`Failed to download generated image (HTTP ${imageResponse.status}).`);
-        }
-        return Buffer.from(await imageResponse.arrayBuffer());
-    }
-
-    throw new Error(`OpenAI image ${hasReference ? "editing" : "generation"} returned neither b64_json nor url.`);
+    return Buffer.from(b64, "base64");
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// LOGO LOOKUP (unchanged — approved logo must be preserved as-is)
+// LOCAL LOGO COMPOSITE
 // ─────────────────────────────────────────────────────────────────────────────
 
-async function loadLogo(): Promise<string | null> {
+async function resolveLogoBuffer(): Promise<Buffer | null> {
     const candidates = [
         process.env.BRAND_LOGO_PATH,
-        path.resolve(__dirname, "../assets/logo.png"),
-        path.resolve(__dirname, "../../src/assets/logo.png"),
-        path.resolve(__dirname, "../../../src/assets/logo.png"),
-        path.resolve(process.cwd(), "src/assets/logo.png"),
-        path.resolve(process.cwd(), "server/src/assets/logo.png"),
-        path.resolve(process.cwd(), "assets/logo.png"),
-    ].filter((p): p is string => Boolean(p));
+        (BRAND as any).logoPath,
+        path.join(__dirname, "../assets/logo.png"),
+        path.join(__dirname, "../../assets/logo.png"),
+        path.join(process.cwd(), "assets/logo.png"),
+        path.join(process.cwd(), "server/assets/logo.png"),
+    ].filter((p): p is string => typeof p === "string" && p.length > 0);
 
     for (const p of candidates) {
-        try { await fs.access(p); return p; } catch { /* next */ }
+        try {
+            const buf = await fs.readFile(p);
+            if (buf.length > 0) return buf;
+        } catch {
+            /* try next */
+        }
     }
-    console.warn("[AI-IMAGE] logo.png not found. Set BRAND_LOGO_PATH or place it at src/assets/logo.png.");
     return null;
 }
 
-// ─────────────────────────────────────────────────────────────────────────────
-// FOOTER + LOGO COMPOSITE
-// ─────────────────────────────────────────────────────────────────────────────
-
-async function footerLayers(W: number, H: number): Promise<SharpOverlay[]> {
-    const layers: SharpOverlay[] = [];
-    const barH = Math.max(14, Math.round(H * 0.014));
-    const footerH = Math.max(120, Math.round(H * FOOTER_FRACTION));
-    const footerTop = H - footerH;
-
-    const footerSvg = Buffer.from(
-        `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${footerH}">
-           <rect x="0" y="0" width="${W}" height="${footerH}" fill="${BRAND.colors.cream}"/>
-           <line x1="0" y1="0.5" x2="${W}" y2="0.5" stroke="${BRAND.colors.gold}" stroke-width="1" stroke-opacity="0.7"/>
-         </svg>`,
-    );
-    layers.push({ input: footerSvg, top: footerTop, left: 0 });
-
-    const logoPath = await loadLogo();
-    if (logoPath) {
-        const logoSize = Math.round((footerH - barH) * 0.88);
-        const logoBuf = await sharp(logoPath)
-            .resize(logoSize, logoSize, { fit: "contain", background: { r: 0, g: 0, b: 0, alpha: 0 } })
-            .toBuffer();
-        layers.push({
-            input: logoBuf,
-            top: footerTop + Math.round((footerH - barH - logoSize) / 2),
-            left: Math.round((W - logoSize) / 2),
-        });
+async function compositeLogo(baseImage: Buffer): Promise<Buffer> {
+    const logo = await resolveLogoBuffer();
+    if (!logo) {
+        console.warn("[AI-IMAGE] no logo file found — skipping footer composite");
+        return baseImage;
     }
+    try {
+        const meta = await sharp(baseImage).metadata();
+        if (!meta.width || !meta.height) return baseImage;
 
-    const third = Math.round(W / 3);
-    const barSvg = Buffer.from(
-        `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${barH}">
-           <rect x="0"             y="0" width="${third}" height="${barH}" fill="${BRAND.colors.red}"/>
-           <rect x="${third}"      y="0" width="${third}" height="${barH}" fill="${BRAND.colors.green}"/>
-           <rect x="${third * 2}"  y="0" width="${W - third * 2}" height="${barH}" fill="${BRAND.colors.gold}"/>
-         </svg>`,
-    );
-    layers.push({ input: barSvg, top: H - barH, left: 0 });
+        const footerHeight = Math.round(meta.height * FOOTER_FRACTION);
+        const logoHeight = Math.max(32, Math.round(footerHeight * 0.7));
+        const resizedLogo = await sharp(logo)
+            .resize({ height: logoHeight, withoutEnlargement: true })
+            .png()
+            .toBuffer();
 
-    return layers;
-}
+        const logoMeta = await sharp(resizedLogo).metadata();
+        const logoWidth = logoMeta.width ?? logoHeight;
 
-async function photoWatermarkLayers(W: number, H: number): Promise<SharpOverlay[]> {
-    const logoPath = await loadLogo();
-    if (!logoPath) return [];
-    const short = Math.min(W, H);
-    const logoSize = Math.round(short * 0.15);
-    const pad = Math.round(short * 0.04);
-    const platePad = Math.round(logoSize * 0.18);
-    const plateSize = logoSize + platePad * 2;
-    const plateSvg = Buffer.from(
-        `<svg xmlns="http://www.w3.org/2000/svg" width="${plateSize}" height="${plateSize}">
-           <rect x="0" y="0" width="${plateSize}" height="${plateSize}" rx="${Math.round(plateSize * 0.22)}" ry="${Math.round(plateSize * 0.22)}" fill="${BRAND.colors.cream}" fill-opacity="0.65"/>
-         </svg>`,
-    );
-    const logoBuf = await sharp(logoPath)
-        .resize(logoSize, logoSize, { fit: "contain", background: { r: 0, g: 0, b: 0, alpha: 0 } })
-        .toBuffer();
-    return [
-        { input: plateSvg, top: H - logoSize - pad - platePad, left: W - logoSize - pad - platePad },
-        { input: logoBuf, top: H - logoSize - pad, left: W - logoSize - pad },
-    ];
+        const left = Math.round((meta.width - logoWidth) / 2);
+        const top = Math.round(meta.height - footerHeight + (footerHeight - logoHeight) / 2);
+
+        return await sharp(baseImage)
+            .composite([{ input: resizedLogo, left, top }])
+            .png()
+            .toBuffer();
+    } catch (e) {
+        console.warn("[AI-IMAGE] logo composite failed, returning base image", e);
+        return baseImage;
+    }
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// PUBLIC ENTRY POINT
+// GENERATE + STORE
 // ─────────────────────────────────────────────────────────────────────────────
 
 export async function generateImageAndStore(opts: ImageGenOptions): Promise<string> {
-    if (!OPENAI_API_KEY) throw new Error("Image generation not configured (OPENAI_API_KEY missing)");
+    if (!OPENAI_API_KEY) {
+        throw new Error("AI image generation is not configured (OPENAI_API_KEY missing).");
+    }
 
-    const kind: ImageKind = opts.kind ?? "flyer";
-    const preset = opts.preset ? PLATFORM_PRESETS[opts.preset] : undefined;
-    const aspect: AspectRatio =
-        opts.aspectRatio ??
-        preset?.aspectRatio ??
-        (kind === "flyer" ? "portrait" : "square");
-    const size = opts.size ?? preset?.size ?? sizeFor(aspect);
-    const quality = opts.quality ?? (kind === "flyer" ? "high" : "medium");
-    const addLogo = opts.addLogo !== false;
+    const kind = opts.kind ?? "photo";
     const seed = resolveSeed(opts);
+    const resolvedAspect: AspectRatio = opts.preset
+        ? PLATFORM_PRESETS[opts.preset].aspectRatio
+        : opts.aspectRatio ?? "square";
+    const resolvedSize: NonNullable<ImageGenOptions["size"]> = opts.preset
+        ? PLATFORM_PRESETS[opts.preset].size
+        : opts.size ?? sizeFor(resolvedAspect);
 
     let prompt: string;
+
     if (kind === "flyer") {
-        const purpose: FlyerPurpose = opts.purpose ?? "general";
-        const structured = await structureContent(opts.prompt, purpose, opts.caption, seed);
-        prompt = buildAIFlyerPrompt(opts, structured, purpose, aspect, seed);
+        const captionForContent =
+            opts.caption ?? opts.sourcePhoto?.caption ?? opts.sourcePhoto?.altText;
+        const content = await structureContent(
+            opts.prompt,
+            opts.purpose,
+            captionForContent,
+            seed,
+        );
+        prompt = buildAIFlyerPrompt(
+            opts,
+            content,
+            opts.purpose ?? "general",
+            resolvedAspect,
+            seed,
+        );
     } else {
         const framing = pickFraming(seed, opts.style);
-        prompt = buildPhotoPrompt(opts, aspect, framing, seed);
+        prompt = buildPhotoPrompt(opts, resolvedAspect, framing, seed);
     }
 
-    if (opts.referenceImage) {
-        prompt += `\n\nUPLOADED REFERENCE IMAGE — IMPORTANT:
-` +
-            `Use the uploaded photograph as the primary visual reference for this design. ` +
-            `Preserve the recognizable appearance and identity of any people shown; do not replace them with different people or invent additional people. ` +
-            `Keep important subjects recognizable and respectfully represented. ` +
-            `You may improve framing, lighting, background treatment and layout, and integrate the photograph into the flyer design. ` +
-            `Do not treat the reference as an instruction to copy unrelated text, logos, watermarks or signage visible in the photograph. ` +
-            `Use the flyer copy and HH Healing Hearts brand instructions supplied above for the final design.`;
-    }
+    const body: Record<string, unknown> = {
+        model: IMAGE_MODEL,
+        prompt,
+        size: resolvedSize,
+        n: 1,
+        quality: opts.quality ?? (kind === "flyer" ? "high" : "medium"),
+    };
 
-    let bytes: Buffer = await callOpenAI(
-        { model: IMAGE_MODEL, prompt, n: 1, size, quality },
-        opts.referenceImage,
-    );
+    // sourcePhoto (real Raw Photo Library image) takes precedence over a
+    // generic uploaded reference. Both cause /images/edits mode.
+    const referenceForCall = opts.sourcePhoto ?? opts.referenceImage;
 
-    const meta = await sharp(bytes).metadata();
-    const W = meta.width || 1024;
-    const H = meta.height || 1024;
+    let buffer = await callOpenAI(body, referenceForCall);
 
-    const layers: SharpOverlay[] = [];
-    if (addLogo) {
-        if (kind === "flyer") {
-            layers.push(...(await footerLayers(W, H)));
-        } else {
-            layers.push(...(await photoWatermarkLayers(W, H)));
-        }
-    }
-
-    if (layers.length > 0) {
-        bytes = await sharp(bytes).composite(layers).png().toBuffer();
+    if (kind === "flyer" && opts.addLogo !== false) {
+        buffer = await compositeLogo(buffer);
     }
 
     const key = `ai-gen/${Date.now()}-${Math.random().toString(36).slice(2, 10)}.png`;
-    const { error: upErr } = await supabaseAdmin.storage.from(BUCKET).upload(key, bytes, {
+
+    const { error: uploadError } = await supabaseAdmin.storage.from(BUCKET).upload(key, buffer, {
         contentType: "image/png",
         upsert: false,
         cacheControl: "31536000",
     });
-    if (upErr) throw upErr;
 
-    const { data: pub } = await supabaseAdmin.storage.from(BUCKET).getPublicUrl(key);
-    return pub.publicUrl;
+    if (uploadError) {
+        throw new Error(`Storage upload failed: ${uploadError.message}`);
+    }
+
+    const { data } = supabaseAdmin.storage.from(BUCKET).getPublicUrl(key);
+    return data.publicUrl;
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// REGENERATE A SINGLE COPY ELEMENT (no full image re-roll)
+// REGENERATE A SINGLE COPY ELEMENT
 // ─────────────────────────────────────────────────────────────────────────────
 
 export async function regenerateFlyerElement(
     element: FlyerElement,
-    current: StructuredContent,
+    content: StructuredContent,
     seed: string,
 ): Promise<string> {
-    const angle = pickFrom(CREATIVE_ANGLES, seed, `regen:${element}`);
-    const tone = pickFrom(CREATIVE_TONES, seed, `regen:${element}`);
-
-    // Deterministic fallback when AI is off — never mutate silently.
     if (!OPENAI_API_KEY) {
-        return String((current as any)[element] ?? "");
+        throw new Error("AI is not configured.");
     }
 
-    const constraints: Record<FlyerElement, string> = {
-        headline: "<= 8 words, punchy, no period at the end",
-        kicker: "<= 4 words, ALL CAPS style",
-        body: "1–2 short sentences, <= 30 words",
-        cta: "2–4 words, imperative, encourages meaningful engagement (never 'Click Here')",
-        date: "e.g. 'Saturday, April 12' or empty string",
-        venue: "e.g. 'Riverside Park' or empty string",
-        website: `exactly "${BRAND.website}"`,
-        tagline: `exactly "${BRAND.tagline}"`,
+    // website and tagline are fixed by brand identity — no need to call AI.
+    if (element === "website") return BRAND.website;
+    if (element === "tagline") return BRAND.tagline;
+
+    const descriptions: Record<FlyerElement, string> = {
+        headline: "A compelling headline of no more than 8 words.",
+        kicker: "A short introductory phrase of no more than 4 words.",
+        body: "One or two short sentences, no more than 30 words.",
+        cta: "An actionable imperative phrase of 2-4 words.",
+        date: "An event date like 'Saturday, June 15' — or empty string if no date is known.",
+        venue: "An event venue like 'Community Center Hall' — or empty string if no venue is known.",
+        website: BRAND.website,
+        tagline: BRAND.tagline,
     };
+
+    const currentContent = JSON.stringify(content, null, 2);
 
     const res = await fetch(`${OPENAI_BASE}/responses`, {
         method: "POST",
-        headers: { "content-type": "application/json", authorization: `Bearer ${OPENAI_API_KEY}` },
+        headers: {
+            "content-type": "application/json",
+            authorization: `Bearer ${OPENAI_API_KEY}`,
+        },
         body: JSON.stringify({
             model: TEXT_MODEL,
-            text: { format: { type: "json_object" } },
             store: false,
             input: [
                 {
                     role: "system",
                     content:
-                        `You are an expert human copywriter for HH Healing Hearts Inc.
-
-TASK:
-Regenerate exactly ONE existing flyer text element.
-
-ELEMENT TO REGENERATE:
-${element}
-
-OUTPUT FORMAT:
-Return ONLY a valid JSON object containing exactly one key:
-{ "${element}": " regenerated text " }
-
-CONTENT PRESERVATION:
-- Preserve the original meaning, purpose, and intended message.
-- Preserve all proper nouns, names, locations, dates, numbers, and factual details exactly.
-- Do not introduce new facts, promises, statistics, claims, or information.
-- Do not remove important information from the current value.
-- Do not simply replace individual words with synonyms. Rewrite the sentence or phrase naturally.
-- Make the new version sound independently written rather than mechanically paraphrased.
-
-ELEMENT-SPECIFIC CONSTRAINT:
-${constraints[element]}
-
-CREATIVE DIRECTION:
-- Tone: ${tone}
-- Angle: ${angle}
-
-HUMAN WRITING REQUIREMENTS:
-- Write naturally, like a real person.
-- Use conversational language appropriate to the flyer.
-- Vary sentence structure, rhythm, and opening words.
-- Avoid generic nonprofit marketing expressions.
-- Avoid repetitive sentence patterns and artificial enthusiasm.
-- Keep the wording concise and immediately understandable.
-- Do not force emotional language where it does not fit.
-- Make the new wording feel fresh while preserving the original intent.
-
-VARIATION REQUIREMENTS:
-- Use a different opening word where the element allows it.
-- Use a different sentence structure.
-- Avoid copying the original phrasing.
-- If regenerating a CTA, choose a genuinely different action phrase.
-- Never reuse the previous CTA verb when generating a CTA.
-- Do not force a CTA structure onto elements that are not calls to action.
-
-ORGANIZATION IDENTITY:
-- Use the exact organization name "HH Healing Hearts Inc." whenever the full organization name is needed.
-- Never write "Healing Hearts Inc." without the "HH" prefix.
-- Do not unnecessarily insert the organization name into every regenerated element.
-
-STRICT RESTRICTIONS:
-- Never use "Click Here".
-- Never use banned phrases from HUMAN_COPY_RULES.
-- No emojis unless explicitly requested.
-- No hashtags.
-- No Markdown.
-- No explanations.
-- No additional JSON keys.
-- No invented details.
-- No unnecessary quotation marks inside the regenerated value.
-
-FINAL VALIDATION:
-1. Exactly one JSON key matching "${element}".
-2. The regenerated text satisfies its element-specific constraint.
-3. The original meaning and factual details are preserved.
-4. The wording is genuinely different from the original.
-5. The tone and creative angle are respected.
-6. The result contains valid JSON and no additional text.
-
-${HUMAN_COPY_RULES}`,
+                        `You are regenerating a single element of flyer copy for HH Healing Hearts Inc.\n\n` +
+                        `${HUMAN_COPY_RULES}\n\n` +
+                        `RULES FOR THIS REGENERATION:\n` +
+                        `- Preserve factual accuracy. Never invent names, dates, statistics, or claims.\n` +
+                        `- Keep the regenerated value consistent with the rest of the flyer content.\n` +
+                        `- Produce wording different from the current value.\n` +
+                        `- Return ONLY the new value as plain text. No quotes. No JSON. No explanation.\n` +
+                        `- If the element is "date" or "venue" and no factual information exists for it, return an empty string.`,
                 },
                 {
                     role: "user",
-                    content: `Current element value: ${JSON.stringify((current as any)[element] ?? "")}\nFull context: ${JSON.stringify(current)}`,
+                    content:
+                        `Regenerate the "${element}" element. Seed: ${seed.slice(0, 60)}\n\n` +
+                        `Current flyer content:\n${currentContent}\n\n` +
+                        `Requirements for "${element}": ${descriptions[element]}\n\n` +
+                        `Return ONLY the new value.`,
                 },
             ],
+            max_output_tokens: 200,
         }),
     });
 
     const data: any = await res.json().catch(() => ({}));
     if (!res.ok || data?.error) {
-        throw new Error(data?.error?.message || `OpenAI element regeneration failed (${res.status})`);
+        throw new Error(
+            data?.error?.message || `OpenAI regeneration failed (${res.status})`,
+        );
     }
+
     const text = extractResponseText(data);
-    if (!text) throw new Error("Element regeneration returned empty response");
-    const parsed = JSON.parse(text);
-    return String(parsed[element] ?? "").trim();
+    if (!text) throw new Error("AI returned an empty regeneration response.");
+
+    // Trim common artifacts
+    const cleaned = text
+        .trim()
+        .replace(/^["'`]+|["'`]+$/g, "")
+        .replace(/^\s*[-•]\s*/, "")
+        .trim();
+
+    return cleaned.slice(0, 200);
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// BRAND IDENTITY VERIFICATION
+// BRAND COPY VERIFICATION
 // ─────────────────────────────────────────────────────────────────────────────
 
-export interface BrandVerifyResult {
+export function verifyBrandCopy(input: { text: string }): {
     ok: boolean;
     issues: string[];
-    checked: {
-        name: boolean;
-        tagline: boolean;
-        website: boolean;
-        forbidden: boolean;
-    };
-}
-
-const FORBIDDEN_STRINGS = [
-    "lorem ipsum",
-    "click here",
-    "http://",
-    "https://",
-    "Healing Hearts Inc.", // bare form without "HH" — matched separately
-];
-
-export function verifyBrandCopy(input: { text: string }): BrandVerifyResult {
-    const t = input.text || "";
+    checks: Record<string, boolean>;
+} {
+    const text = input.text || "";
     const issues: string[] = [];
+    const trimmed = text.trim();
 
-    const stripped = t.replace(/HH Healing Hearts Inc\.?/g, "");
+    const bannedPhrases = [
+        "join us",
+        "together we can",
+        "make a difference",
+        "empower",
+        "elevate",
+        "unlock",
+        "delve",
+        "in today's world",
+        "we believe",
+        "at the heart of",
+        "be part of the change",
+        "fuel the mission",
+        "champion the cause",
+    ];
 
-    const hasName = /HH Healing Hearts Inc\.?/.test(t);
-    const hasOldName = /\bHealing Hearts Inc\b/.test(stripped);
-    const hasTagline = t.includes(BRAND.tagline);
-    const hasWebsite = t.includes(BRAND.website);
-    const hasForbidden = FORBIDDEN_STRINGS
-        .filter((s) => s !== "Healing Hearts Inc.")
-        .some((s) => t.toLowerCase().includes(s.toLowerCase()));
+    const lowerText = text.toLowerCase();
+    const foundBanned = bannedPhrases.filter((p) => lowerText.includes(p.toLowerCase()));
+    if (foundBanned.length > 0) {
+        issues.push(`Banned phrase(s) found: ${foundBanned.join(", ")}`);
+    }
 
-    if (!hasName) issues.push("Missing official name: HH Healing Hearts Inc.");
-    if (hasOldName) issues.push("Uses old name 'Healing Hearts Inc' — replace with 'HH Healing Hearts Inc.'");
-    if (!hasTagline) issues.push(`Missing official tagline: "${BRAND.tagline}"`);
-    if (!hasWebsite) issues.push(`Missing official website: ${BRAND.website}`);
-    if (hasForbidden) issues.push("Contains forbidden wording (lorem ipsum / click here / URL scheme).");
+    const hasCorrectOrgName = text.includes("HH Healing Hearts Inc.");
+    const mentionsOrg = /healing\s+hearts/i.test(text);
+    const hasShortOrgName = mentionsOrg && !hasCorrectOrgName;
+    if (hasShortOrgName) {
+        issues.push(
+            'Organization name must be "HH Healing Hearts Inc." — never shortened to "Healing Hearts" or "Healing Hearts Inc.".',
+        );
+    }
+
+    const startsWithForbidden = /^(As|When it comes to)\b/i.test(trimmed);
+    if (startsWithForbidden) {
+        issues.push('Copy must not begin with "As" or "When it comes to".');
+    }
+
+    const endsWithTogether = /Together,\s*$/i.test(trimmed);
+    if (endsWithTogether) {
+        issues.push('Copy must not end with "Together, ...".');
+    }
 
     return {
         ok: issues.length === 0,
         issues,
-        checked: {
-            name: hasName && !hasOldName,
-            tagline: hasTagline,
-            website: hasWebsite,
-            forbidden: !hasForbidden,
+        checks: {
+            noBannedPhrases: foundBanned.length === 0,
+            correctOrgName: !hasShortOrgName,
+            noForbiddenOpenings: !startsWithForbidden,
+            noForbiddenClosings: !endsWithTogether,
         },
     };
 }

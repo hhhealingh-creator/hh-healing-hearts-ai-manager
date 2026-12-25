@@ -14,12 +14,15 @@ import {
     type FlyerPurpose,
     type ImageMood,
     type AspectRatio,
+    type ImageGenOptions,
 } from "../lib/ai-image.js";
+import { selectBestPhotoForContent, type PhotoCandidate } from "../lib/ai.js";
 import { BRAND } from "../lib/brand.js";
 
 export const mediaRouter = Router();
 
 const BUCKET = process.env.MEDIA_BUCKET || "media";
+const RAW_PHOTO_BUCKET = process.env.RAW_PHOTO_BUCKET || "raw-photos";
 const MAX_BYTES = 10 * 1024 * 1024;
 
 const ALLOWED_MIME_TYPES = [
@@ -38,6 +41,37 @@ const ALLOWED_SIZES = [
 type AllowedMimeType = typeof ALLOWED_MIME_TYPES[number];
 type AllowedSize = typeof ALLOWED_SIZES[number];
 
+const CORE_VALUES = [
+    "maternal_health_services",
+    "child_nutrition_education",
+    "community_outreach",
+    "women_empowerment",
+] as const;
+
+type CoreValue = typeof CORE_VALUES[number];
+
+/** Photo statuses eligible for flyer generation. */
+const FLYER_PHOTO_STATUSES = [
+    "uploaded",
+    "analyzed",
+    "needs_review",
+    "scheduled",
+    "published",
+] as const;
+
+interface EligibleRawPhoto {
+    id: string;
+    storage_key: string;
+    public_url: string;
+    mime_type: string;
+    core_value: string | null;
+    ai_caption: string | null;
+    ai_alt_text: string | null;
+    ai_description: string | null;
+    ai_sensitive_flags: string[] | null;
+    ai_requires_human_review: boolean | null;
+}
+
 /* ------------------------------------------------------------------ */
 /* IMAGE VALIDATION                                                    */
 /* ------------------------------------------------------------------ */
@@ -51,12 +85,7 @@ function detectImageType(buffer: Buffer): AllowedMimeType | null {
     ) {
         return "image/png";
     }
-    if (
-        buffer.length >= 3 &&
-        buffer[0] === 0xff &&
-        buffer[1] === 0xd8 &&
-        buffer[2] === 0xff
-    ) {
+    if (buffer.length >= 3 && buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff) {
         return "image/jpeg";
     }
     if (
@@ -85,10 +114,72 @@ function isAllowedSize(s: unknown): s is AllowedSize {
 /* ------------------------------------------------------------------ */
 
 function extractKeyFromPublicUrl(url: string): string | null {
-    // Supabase public URLs look like:
-    // https://xxx.supabase.co/storage/v1/object/public/BUCKET/key
     const m = url.match(/\/object\/public\/[^/]+\/(.+)$/);
     return m ? m[1] : null;
+}
+
+const PHOTO_SELECT_COLS =
+    "id,storage_key,public_url,mime_type,core_value,ai_caption,ai_alt_text,ai_description,ai_sensitive_flags,ai_requires_human_review" as const;
+
+async function listEligibleRawPhotos(opts: {
+    coreValue?: string;
+    limit?: number;
+}): Promise<EligibleRawPhoto[]> {
+    let query = supabaseAdmin
+        .from("photo_library")
+        .select(PHOTO_SELECT_COLS)
+        .eq("consent_confirmed", true)
+        .eq("privacy_reviewed", true)
+        .in("status", FLYER_PHOTO_STATUSES as unknown as string[])
+        .order("created_at", { ascending: false })
+        .limit(opts.limit ?? 100);
+
+    if (opts.coreValue) {
+        query = query.eq("core_value", opts.coreValue);
+    }
+
+    const { data, error } = await query;
+    if (error) throw new Error(error.message);
+    return (data ?? []) as unknown as EligibleRawPhoto[];
+}
+
+async function loadRawPhotoById(photoId: string): Promise<EligibleRawPhoto | null> {
+    const { data, error } = await supabaseAdmin
+        .from("photo_library")
+        .select(PHOTO_SELECT_COLS)
+        .eq("id", photoId)
+        .eq("consent_confirmed", true)
+        .eq("privacy_reviewed", true)
+        .in("status", FLYER_PHOTO_STATUSES as unknown as string[])
+        .maybeSingle();
+
+    if (error) throw new Error(error.message);
+    return (data as unknown as EligibleRawPhoto | null) ?? null;
+}
+
+async function downloadRawPhoto(photo: EligibleRawPhoto): Promise<{
+    buffer: Buffer;
+    mimeType: AllowedMimeType;
+}> {
+    const { data, error } = await supabaseAdmin.storage
+        .from(RAW_PHOTO_BUCKET)
+        .download(photo.storage_key);
+
+    if (error || !data) {
+        throw new Error(
+            `Could not download raw photo "${photo.storage_key}": ${error?.message || "not found"}`,
+        );
+    }
+
+    const buffer = Buffer.from(await data.arrayBuffer());
+    if (buffer.length === 0) throw new Error("Raw photo is empty.");
+    if (buffer.length > MAX_BYTES) throw new Error("Raw photo exceeds the 10 MB limit.");
+
+    if (!(ALLOWED_MIME_TYPES as readonly string[]).includes(photo.mime_type)) {
+        throw new Error(`Unsupported raw photo mime type: ${photo.mime_type}`);
+    }
+
+    return { buffer, mimeType: photo.mime_type as AllowedMimeType };
 }
 
 /* ------------------------------------------------------------------ */
@@ -102,6 +193,7 @@ mediaRouter.get("/status", requireAuth, (_req, res) => {
 mediaRouter.get("/diagnose", requireAuth, async (_req, res) => {
     const result: any = {
         bucket: { name: BUCKET, exists: false, public: false },
+        rawPhotoBucket: { name: RAW_PHOTO_BUCKET, exists: false, public: false },
         ai: {
             enabled: imageGenEnabled(),
             model: process.env.OPENAI_IMAGE_MODEL || "gpt-image-2.6-sunburst",
@@ -111,10 +203,15 @@ mediaRouter.get("/diagnose", requireAuth, async (_req, res) => {
     try {
         const { data: buckets, error } = await supabaseAdmin.storage.listBuckets();
         if (error) throw error;
-        const bucket = buckets?.find((b) => b.name === BUCKET);
-        if (bucket) {
+        const media = buckets?.find((b) => b.name === BUCKET);
+        if (media) {
             result.bucket.exists = true;
-            result.bucket.public = bucket.public;
+            result.bucket.public = media.public;
+        }
+        const raw = buckets?.find((b) => b.name === RAW_PHOTO_BUCKET);
+        if (raw) {
+            result.rawPhotoBucket.exists = true;
+            result.rawPhotoBucket.public = raw.public;
         }
     } catch (err: any) {
         result.bucket.error = err.message;
@@ -155,17 +252,13 @@ mediaRouter.post(
         }
 
         const coreValue = (req.header("x-core-value") || "").trim();
-        const allowedCoreValues = [
-            "maternal_health_services",
-            "child_nutrition_education",
-            "community_outreach",
-            "women_empowerment",
-        ];
-        if (coreValue && !allowedCoreValues.includes(coreValue)) {
+        if (coreValue && !(CORE_VALUES as readonly string[]).includes(coreValue)) {
             return res.status(400).json({ error: "Invalid core value directory." });
         }
         if (coreValue && req.user!.role !== "admin") {
-            return res.status(403).json({ error: "Only administrators can upload photos into core value directories." });
+            return res.status(403).json({
+                error: "Only administrators can upload photos into core value directories.",
+            });
         }
 
         const ext = detected.split("/")[1] === "jpeg" ? "jpg" : detected.split("/")[1];
@@ -173,7 +266,11 @@ mediaRouter.post(
             ? `core-values/${coreValue}/${Date.now()}-${Math.random().toString(36).slice(2, 10)}.${ext}`
             : `uploads/${Date.now()}-${Math.random().toString(36).slice(2, 10)}.${ext}`;
         let originalFilename = req.header("x-file-name") || "";
-        try { originalFilename = decodeURIComponent(originalFilename); } catch { /* keep safe raw header */ }
+        try {
+            originalFilename = decodeURIComponent(originalFilename);
+        } catch {
+            /* keep safe raw header */
+        }
         originalFilename = originalFilename.replace(/[\/\\\0\r\n]/g, "").slice(0, 255);
 
         const { error } = await supabaseAdmin.storage.from(BUCKET).upload(key, buffer, {
@@ -185,8 +282,6 @@ mediaRouter.post(
 
         const { data } = supabaseAdmin.storage.from(BUCKET).getPublicUrl(key);
 
-        // Register the untouched upload in the Raw Photo Library.
-        // The original storage object is never modified by photo analysis.
         const { data: photo, error: photoError } = await supabaseAdmin
             .from("photo_library")
             .insert({
@@ -209,7 +304,8 @@ mediaRouter.post(
             console.error("[RAW PHOTO LIBRARY INSERT]", photoError.message);
             await supabaseAdmin.storage.from(BUCKET).remove([key]);
             return res.status(500).json({
-                error: "The image was uploaded, but it could not be registered in the Raw Photo Library. Apply the Raw Photo Publisher database migration and try again.",
+                error:
+                    "The image was uploaded, but it could not be registered in the Raw Photo Library. Apply the Raw Photo Publisher database migration and try again.",
                 storage_key: key,
             });
         }
@@ -219,7 +315,36 @@ mediaRouter.post(
 );
 
 /* ------------------------------------------------------------------ */
-/* GENERATE (flyer / photo, with platform preset support)              */
+/* LIST ELIGIBLE FLYER PHOTOS                                          */
+/* ------------------------------------------------------------------ */
+
+mediaRouter.get(
+    "/flyer-photos",
+    requireAuth,
+    requireRole("admin", "editor"),
+    async (req, res) => {
+        const coreValue =
+            typeof req.query.coreValue === "string" && req.query.coreValue
+                ? req.query.coreValue
+                : undefined;
+
+        if (coreValue && !(CORE_VALUES as readonly string[]).includes(coreValue)) {
+            return res.status(400).json({
+                error: `Invalid coreValue. Allowed: ${CORE_VALUES.join(", ")}`,
+            });
+        }
+
+        try {
+            const photos = await listEligibleRawPhotos({ coreValue });
+            return res.json({ photos, coreValues: CORE_VALUES });
+        } catch (err: any) {
+            return res.status(500).json({ error: err?.message || "Failed to list eligible photos." });
+        }
+    },
+);
+
+/* ------------------------------------------------------------------ */
+/* GENERATE (flyer / photo, with AI photo selection for flyers)        */
 /* ------------------------------------------------------------------ */
 
 mediaRouter.post(
@@ -242,6 +367,9 @@ mediaRouter.post(
             design,
             variantSeed,
             addLogo = true,
+            coreValue,
+            photoId,
+            postId,
         }: {
             prompt?: string;
             kind?: "photo" | "flyer";
@@ -257,6 +385,12 @@ mediaRouter.post(
             design?: string;
             variantSeed?: string | number;
             addLogo?: boolean;
+            /** Restrict AI photo selection to a single core value directory. */
+            coreValue?: string;
+            /** Skip AI selection and use this exact photo from the Raw Photo Library. */
+            photoId?: string;
+            /** Use a post's content as the caption + selection signal. */
+            postId?: string;
         } = req.body ?? {};
 
         if (!imageGenEnabled()) {
@@ -273,8 +407,13 @@ mediaRouter.post(
         if (kind !== "photo" && kind !== "flyer") {
             return res.status(400).json({ error: "kind must be either 'photo' or 'flyer'." });
         }
-        if (aspectRatio && !(["square", "portrait", "landscape"] as string[]).includes(aspectRatio)) {
-            return res.status(400).json({ error: "Invalid aspectRatio. Use square, portrait or landscape." });
+        if (
+            aspectRatio &&
+            !(["square", "portrait", "landscape"] as string[]).includes(aspectRatio)
+        ) {
+            return res
+                .status(400)
+                .json({ error: "Invalid aspectRatio. Use square, portrait or landscape." });
         }
         if (quality && !(["low", "medium", "high"] as string[]).includes(quality)) {
             return res.status(400).json({ error: "Invalid quality. Use low, medium or high." });
@@ -287,15 +426,70 @@ mediaRouter.post(
                 error: `Invalid size. Allowed: ${ALLOWED_SIZES.join(", ")}`,
             });
         }
+        if (coreValue !== undefined && coreValue !== null && coreValue !== "") {
+            if (
+                typeof coreValue !== "string" ||
+                !(CORE_VALUES as readonly string[]).includes(coreValue)
+            ) {
+                return res.status(400).json({
+                    error: `Invalid coreValue. Allowed: ${CORE_VALUES.join(", ")}`,
+                });
+            }
+        }
+        if (photoId !== undefined && photoId !== null && photoId !== "") {
+            if (typeof photoId !== "string" || photoId.length > 100) {
+                return res.status(400).json({ error: "Invalid photoId." });
+            }
+        }
+        if (postId !== undefined && postId !== null && postId !== "") {
+            if (typeof postId !== "string" || postId.length > 100) {
+                return res.status(400).json({ error: "Invalid postId." });
+            }
+        }
 
         try {
+            /* ----------------------------------------------------------
+             * If a postId is supplied, pull the post's content so that
+             * AI photo selection and flyer copy are driven by the real
+             * post rather than the generic prompt.
+             * -------------------------------------------------------- */
+            let resolvedCaption: string | undefined = caption;
+            if (postId) {
+                const { data: post, error: postError } = await supabaseAdmin
+                    .from("posts")
+                    .select("content")
+                    .eq("id", postId)
+                    .maybeSingle();
+
+                if (postError) {
+                    return res.status(500).json({ error: postError.message });
+                }
+                if (!post) {
+                    return res.status(404).json({ error: "Post not found." });
+                }
+                if (!caption && typeof post.content === "string") {
+                    resolvedCaption = post.content;
+                }
+            }
+
+            /* ----------------------------------------------------------
+             * Uploaded reference image (manual edit mode)
+             * -------------------------------------------------------- */
             let referenceImage: { buffer: Buffer; mimeType: AllowedMimeType } | undefined;
 
-            if (referenceImageKey !== undefined && referenceImageKey !== null && referenceImageKey !== "") {
-                if (typeof referenceImageKey !== "string" ||
+            if (
+                referenceImageKey !== undefined &&
+                referenceImageKey !== null &&
+                referenceImageKey !== ""
+            ) {
+                if (
+                    typeof referenceImageKey !== "string" ||
                     !/^uploads\/[A-Za-z0-9._/-]+$/.test(referenceImageKey) ||
-                    referenceImageKey.includes("..")) {
-                    return res.status(400).json({ error: "Invalid reference image key. Upload an image first." });
+                    referenceImageKey.includes("..")
+                ) {
+                    return res
+                        .status(400)
+                        .json({ error: "Invalid reference image key. Upload an image first." });
                 }
 
                 const { data: sourceFile, error: sourceError } = await supabaseAdmin.storage
@@ -303,25 +497,130 @@ mediaRouter.post(
                     .download(referenceImageKey);
 
                 if (sourceError || !sourceFile) {
-                    return res.status(404).json({ error: "The uploaded reference image could not be found. Upload it again." });
+                    return res.status(404).json({
+                        error: "The uploaded reference image could not be found. Upload it again.",
+                    });
                 }
 
                 const sourceBuffer = Buffer.from(await sourceFile.arrayBuffer());
                 if (!sourceBuffer.length || sourceBuffer.length > MAX_BYTES) {
-                    return res.status(413).json({ error: "Reference image is empty or exceeds the 10 MB limit." });
+                    return res
+                        .status(413)
+                        .json({ error: "Reference image is empty or exceeds the 10 MB limit." });
                 }
 
                 const detectedType = detectImageType(sourceBuffer);
                 if (!detectedType) {
-                    return res.status(415).json({ error: "The reference image format is not supported." });
+                    return res
+                        .status(415)
+                        .json({ error: "The reference image format is not supported." });
                 }
 
                 referenceImage = { buffer: sourceBuffer, mimeType: detectedType };
             }
 
+            /* ----------------------------------------------------------
+             * FLYER PHOTO SELECTION (AI-DRIVEN)
+             *
+             * Flyers MUST anchor to a real photograph from the Raw Photo
+             * Library. Resolution order:
+             *   1. explicit `photoId`
+             *   2. AI selection based on post content / caption + metadata
+             * -------------------------------------------------------- */
+            let sourcePhoto: ImageGenOptions["sourcePhoto"] | undefined;
+            let resolvedSourcePhotoId: string | null = null;
+            let selectionMeta: {
+                reason: string;
+                confidence: "high" | "medium" | "low";
+                alternativeIds: string[];
+                candidateCount: number;
+                mode: "explicit" | "ai-selected";
+            } | null = null;
+
+            if (kind === "flyer") {
+                let selected: EligibleRawPhoto | null = null;
+
+                if (photoId) {
+                    selected = await loadRawPhotoById(photoId);
+                    if (!selected) {
+                        return res.status(404).json({
+                            error:
+                                "The requested photo was not found or is not eligible. " +
+                                "Confirm consent and complete privacy review first.",
+                        });
+                    }
+                    selectionMeta = {
+                        reason: "Photo explicitly selected by caller.",
+                        confidence: "high",
+                        alternativeIds: [],
+                        candidateCount: 1,
+                        mode: "explicit",
+                    };
+                } else {
+                    const candidates = await listEligibleRawPhotos({
+                        coreValue: coreValue || undefined,
+                    });
+
+                    if (candidates.length === 0) {
+                        return res.status(404).json({
+                            error: coreValue
+                                ? `No eligible photos found in the '${coreValue}' directory. Upload a photo, confirm consent, and complete privacy review first.`
+                                : "No eligible photos are available in the Raw Photo Library. Upload a photo, confirm consent, and complete privacy review first.",
+                        });
+                    }
+
+                    const photoCandidates: PhotoCandidate[] = candidates.map((p) => ({
+                        id: p.id,
+                        core_value: p.core_value,
+                        ai_caption: p.ai_caption,
+                        ai_alt_text: p.ai_alt_text,
+                        ai_description: p.ai_description,
+                        ai_sensitive_flags: p.ai_sensitive_flags,
+                    }));
+
+                    const selectionSignal =
+                        (resolvedCaption && resolvedCaption.trim()) || prompt.trim();
+
+                    const selection = await selectBestPhotoForContent(
+                        selectionSignal,
+                        photoCandidates,
+                    );
+
+                    selected = candidates.find((c) => c.id === selection.photoId) ?? null;
+                    if (!selected) {
+                        return res.status(500).json({
+                            error: "AI selected a photo that could not be retrieved. Try again.",
+                        });
+                    }
+
+                    selectionMeta = {
+                        reason: selection.reason,
+                        confidence: selection.confidence,
+                        alternativeIds: selection.alternativeIds,
+                        candidateCount: candidates.length,
+                        mode: "ai-selected",
+                    };
+                }
+
+                const downloaded = await downloadRawPhoto(selected);
+                sourcePhoto = {
+                    buffer: downloaded.buffer,
+                    mimeType: downloaded.mimeType,
+                    altText: selected.ai_alt_text || undefined,
+                    caption: selected.ai_caption || undefined,
+                };
+                resolvedSourcePhotoId = selected.id;
+            }
+
+            const effectiveCaption =
+                resolvedCaption ||
+                sourcePhoto?.caption ||
+                sourcePhoto?.altText ||
+                undefined;
+
             const url = await generateImageAndStore({
                 prompt: prompt.trim(),
-                caption,
+                caption: effectiveCaption,
                 kind,
                 preset,
                 size,
@@ -332,15 +631,21 @@ mediaRouter.post(
                 aspectRatio,
                 variantSeed: variantSeed === undefined ? undefined : String(variantSeed),
                 quality: quality ?? (kind === "flyer" ? "high" : "medium"),
-                addLogo, // the approved logo is composited locally, never generated by the model
+                addLogo,
                 referenceImage,
+                sourcePhoto,
             });
 
             return res.json({
                 url,
                 usedReferenceImage: Boolean(referenceImage),
+                usedSourcePhoto: Boolean(sourcePhoto),
+                sourcePhotoId: resolvedSourcePhotoId,
+                photoSelection: selectionMeta,
                 preset: preset ?? null,
-                dimensions: preset ? PLATFORM_PRESETS[preset as PlatformPreset].size : (size ?? null),
+                dimensions: preset
+                    ? PLATFORM_PRESETS[preset as PlatformPreset].size
+                    : (size ?? null),
                 editable: kind === "flyer",
             });
         } catch (err: any) {
@@ -362,7 +667,14 @@ mediaRouter.post(
         const { element, content, seed } = req.body ?? {};
 
         const allowed: FlyerElement[] = [
-            "headline", "kicker", "body", "cta", "date", "venue", "website", "tagline",
+            "headline",
+            "kicker",
+            "body",
+            "cta",
+            "date",
+            "venue",
+            "website",
+            "tagline",
         ];
         if (!allowed.includes(element)) {
             return res.status(400).json({
@@ -384,7 +696,9 @@ mediaRouter.post(
             );
             return res.json({ element, value });
         } catch (err: any) {
-            return res.status(502).json({ error: err?.message || "Element regeneration failed." });
+            return res.status(502).json({
+                error: err?.message || "Element regeneration failed.",
+            });
         }
     },
 );
@@ -450,7 +764,6 @@ mediaRouter.get(
 
         let storageKey: string | null = null;
         if (key && typeof key === "string") {
-            // Only allow our own namespaces — prevents path traversal.
             if (!/^(ai-gen|uploads)\//.test(key) || key.includes("..")) {
                 return res.status(400).json({ error: "Invalid key." });
             }
@@ -458,7 +771,9 @@ mediaRouter.get(
         } else if (url && typeof url === "string") {
             storageKey = extractKeyFromPublicUrl(url);
             if (!storageKey) {
-                return res.status(400).json({ error: "Could not derive a storage key from that URL." });
+                return res
+                    .status(400)
+                    .json({ error: "Could not derive a storage key from that URL." });
             }
         } else {
             return res.status(400).json({ error: "Provide either ?key= or ?url=." });
@@ -472,10 +787,7 @@ mediaRouter.get(
             const safeName = (name || "hh-healing-hearts-flyer").replace(/[^\w.-]/g, "_");
 
             res.setHeader("Content-Type", "image/png");
-            res.setHeader(
-                "Content-Disposition",
-                `attachment; filename="${safeName}.png"`,
-            );
+            res.setHeader("Content-Disposition", `attachment; filename="${safeName}.png"`);
             return res.send(buf);
         } catch (err: any) {
             return res.status(500).json({ error: err?.message || "Download failed." });
