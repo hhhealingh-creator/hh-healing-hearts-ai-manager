@@ -1,3 +1,4 @@
+
 export type ApiError = {
     error: string;
     details?: unknown;
@@ -39,9 +40,8 @@ async function request<T>(
         typeof Blob !== "undefined" &&
         init.body instanceof Blob;
 
-    // Only auto-set content-type for JSON bodies. For FormData and
-    // raw Blob/File bodies, the caller has already set the correct
-    // content-type (or the browser will set it for FormData).
+    // Only auto-set content-type for JSON bodies.
+    // FormData and raw Blob/File bodies use their own content type.
     if (
         !headers.has("content-type") &&
         init.body &&
@@ -98,6 +98,7 @@ async function request<T>(
 
         console.error("API REQUEST FAILED:", {
             path,
+            method: init.method || "GET",
             status: res.status,
             statusText: res.statusText,
             response: data,
@@ -114,11 +115,21 @@ async function request<T>(
 // ---------------------------------------------------------------------------
 
 export const api = {
-    get: <T>(p: string) => request<T>(p),
+    get: <T>(p: string) =>
+        request<T>(p, {
+            method: "GET",
+        }),
 
     post: <T>(p: string, body: unknown) =>
         request<T>(p, {
             method: "POST",
+            body: JSON.stringify(body),
+        }),
+
+    // ADDED: PUT request support
+    put: <T>(p: string, body: unknown) =>
+        request<T>(p, {
+            method: "PUT",
             body: JSON.stringify(body),
         }),
 
@@ -129,16 +140,21 @@ export const api = {
         }),
 
     /**
-     * Send a raw File/Blob as the body. Content-Type is taken
-     * from the file itself.
+     * Send a raw File/Blob as the body.
+     * Content-Type is taken from the file itself.
      */
-    upload: <T>(p: string, file: File | Blob, extraHeaders: Record<string, string> = {}) =>
+    upload: <T>(
+        p: string,
+        file: File | Blob,
+        extraHeaders: Record<string, string> = {}
+    ) =>
         request<T>(p, {
             method: "POST",
             body: file,
             headers: {
                 "content-type":
-                    (file as File).type || "application/octet-stream",
+                    (file as File).type ||
+                    "application/octet-stream",
                 ...extraHeaders,
             },
         }),

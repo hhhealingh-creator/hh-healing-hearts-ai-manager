@@ -15,6 +15,8 @@ type CoreValueKey =
 type Photo = {
     id: string;
     public_url: string;
+    image_url?: string | null;
+    storage_key?: string | null;
     original_filename: string | null;
     mime_type: string;
     file_size: number;
@@ -436,12 +438,26 @@ export function CoreValuesPhotos() {
                                 }}
                             >
                                 <img
-                                    src={photo.public_url}
+                                    src={photo.image_url || photo.public_url}
                                     alt={
                                         photo.original_filename ||
                                         `${active.title} photo`
                                     }
                                     loading="lazy"
+                                    onError={(event) => {
+                                        const image = event.currentTarget;
+                                        image.style.display = "none";
+                                        const fallback = image.nextElementSibling as HTMLElement | null;
+                                        if (fallback) fallback.style.display = "flex";
+                                        console.error(
+                                            "[CORE VALUE PHOTO IMAGE ERROR]",
+                                            {
+                                                photoId: photo.id,
+                                                publicUrl: photo.public_url,
+                                                storageKey: photo.storage_key,
+                                            },
+                                        );
+                                    }}
                                     style={{
                                         width: "100%",
                                         height: 210,
@@ -450,6 +466,26 @@ export function CoreValuesPhotos() {
                                         background: "var(--cream)",
                                     }}
                                 />
+                                <div
+                                    role="img"
+                                    aria-label="Photo could not be loaded"
+                                    style={{
+                                        display: "none",
+                                        width: "100%",
+                                        height: 210,
+                                        alignItems: "center",
+                                        justifyContent: "center",
+                                        flexDirection: "column",
+                                        gap: ".45rem",
+                                        color: "var(--muted, #6b7280)",
+                                        background: "var(--surface-secondary, #f4f4f4)",
+                                        textAlign: "center",
+                                        padding: "1rem",
+                                    }}
+                                >
+                                    <span style={{ fontSize: "1.8rem" }}>▧</span>
+                                    <span className="small">Image unavailable — check Supabase Storage</span>
+                                </div>
 
                                 <div style={{ padding: ".8rem" }}>
                                     <strong

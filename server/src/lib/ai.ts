@@ -1,3 +1,4 @@
+
 import OpenAI from "openai";
 
 // ============================================================================
@@ -6,7 +7,8 @@ import OpenAI from "openai";
 
 const OPENAI_API_KEY = process.env.OPENAI_API_KEY;
 const OPENAI_MODEL = process.env.OPENAI_MODEL || "gpt-4.1-mini";
-const OPENAI_FALLBACK_MODEL = process.env.OPENAI_FALLBACK_MODEL || "gpt-4.1-mini";
+const OPENAI_FALLBACK_MODEL =
+    process.env.OPENAI_FALLBACK_MODEL || "gpt-4.1-mini";
 const OPENAI_BASE_URL = process.env.OPENAI_BASE_URL;
 const OPENAI_TIMEOUT = Number(process.env.OPENAI_TIMEOUT || 60000);
 const OPENAI_MAX_RETRIES = Number(process.env.OPENAI_MAX_RETRIES || 2);
@@ -16,6 +18,7 @@ const OPENAI_MAX_RETRIES = Number(process.env.OPENAI_MAX_RETRIES || 2);
 // ============================================================================
 
 let client: OpenAI | null = null;
+
 if (OPENAI_API_KEY) {
     client = new OpenAI({
         apiKey: OPENAI_API_KEY,
@@ -45,41 +48,44 @@ export function aiFallbackModel(): string | null {
 // TYPES
 // ============================================================================
 
-type AIMessage = { role: "system" | "user"; content: string };
+type AIMessage = {
+    role: "system" | "user";
+    content: string;
+};
 
 // ============================================================================
-// HUMAN COPY RULES — shared across draft / reply / insight prompts
+// HUMAN COPY RULES
 // ============================================================================
 
 const HUMAN_COPY_RULES = [
     "HUMAN COPY RULES (STRICT):",
-    "- Write like a real person, not a marketing bot or corporate brochure.",
-    '- Use natural contractions where appropriate ("we\'re", "you\'ll", "it\'s", "don\'t").',
-    "- Vary sentence length, rhythm, and paragraph structure. Mix short, direct statements with longer, conversational sentences.",
-    "- Avoid repetitive sentence openings, predictable transitions, and formulaic three-part lists.",
-    "- Include at least ONE concrete, relevant detail (a place, time, number, example, or first name) when the source material provides one. Never invent details to satisfy this rule.",
-    "- Be specific rather than vague. Replace generic claims with meaningful examples or facts.",
-    "- Sound natural, confident, and conversational. Don't try too hard to sound clever, emotional, or persuasive.",
-    "- Avoid exaggerated claims, unnecessary adjectives, corporate jargon, and artificial enthusiasm.",
-    "- Never invent personal experiences, testimonials, quotes, statistics, or stories.",
-    "- Don't repeat the same point using different words just to increase length.",
+    "Write like a real person, not a marketing bot or corporate brochure.",
+    'Use natural contractions where appropriate ("we\'re", "you\'ll", "it\'s", "don\'t").',
+    "Vary sentence length, rhythm, and paragraph structure.",
+    "Avoid repetitive sentence openings, predictable transitions, and formulaic three-part lists.",
+    "Include at least ONE concrete, relevant detail when the source material provides one. Never invent details.",
+    "Be specific rather than vague.",
+    "Sound natural, confident, and conversational.",
+    "Avoid exaggerated claims, unnecessary adjectives, corporate jargon, and artificial enthusiasm.",
+    "Never invent personal experiences, testimonials, quotes, statistics, or stories.",
+    "Don't repeat the same point using different words just to increase length.",
 
     "BANNED PHRASES:",
-    '- Never use: "join us", "together we can", "make a difference", "empower", "elevate", "unlock", "delve", "in today\'s world", "it\'s not just X, it\'s Y", "we believe", "at the heart of", "be part of the change", "fuel the mission", "champion the cause".',
+    'Never use: "join us", "together we can", "make a difference", "empower", "elevate", "unlock", "delve", "in today\'s world", "it\'s not just X, it\'s Y", "we believe", "at the heart of", "be part of the change", "fuel the mission", "champion the cause".',
 
     "FORMATTING RULES:",
-    "- No excessive em dashes.",
-    "- No hashtag-stuffed sentences.",
-    "- No emojis unless the original input includes them or explicitly requests them.",
-    "- Avoid unnecessary headings and bullet points.",
-    '- Never open with "As" or "When it comes to".',
-    '- Never close with "Together, …".',
-    "- Avoid generic introductions and predictable concluding paragraphs.",
+    "No excessive em dashes.",
+    "No hashtag-stuffed sentences.",
+    "No emojis unless the original input includes them or explicitly requests them.",
+    "Avoid unnecessary headings and bullet points.",
+    'Never open with "As" or "When it comes to".',
+    'Never close with "Together, …".',
+    "Avoid generic introductions and predictable concluding paragraphs.",
 
     "FINAL QUALITY CHECK:",
-    "- Before submitting, check that the writing sounds natural when read aloud.",
-    "- Remove anything that feels robotic, repetitive, exaggerated, unnecessarily promotional, or artificially polished.",
-    "- Preserve the original meaning, facts, and intent.",
+    "Check that the writing sounds natural when read aloud.",
+    "Remove anything robotic, repetitive, exaggerated, unnecessarily promotional, or artificially polished.",
+    "Preserve the original meaning, facts, and intent.",
 ].join("\n");
 
 // ============================================================================
@@ -87,14 +93,23 @@ const HUMAN_COPY_RULES = [
 // ============================================================================
 
 function getErrorMessage(error: unknown): string {
-    if (error instanceof Error) return error.message;
+    if (error instanceof Error) {
+        return error.message;
+    }
+
     return "Unknown OpenAI API error";
 }
 
 function getErrorStatus(error: unknown): number | undefined {
-    if (typeof error === "object" && error !== null && "status" in error && typeof (error as any).status === "number") {
+    if (
+        typeof error === "object" &&
+        error !== null &&
+        "status" in error &&
+        typeof (error as any).status === "number"
+    ) {
         return (error as any).status;
     }
+
     return undefined;
 }
 
@@ -102,47 +117,96 @@ function getErrorStatus(error: unknown): number | undefined {
 // CORE GENERATION ENGINE
 // ============================================================================
 
-async function generateWithModel(model: string, messages: AIMessage[], maxTokens: number): Promise<string> {
+async function generateWithModel(
+    model: string,
+    messages: AIMessage[],
+    maxTokens: number,
+): Promise<string> {
     if (!client) {
-        throw new Error("OpenAI is not configured. Check OPENAI_API_KEY.");
+        throw new Error(
+            "OpenAI is not configured. Check OPENAI_API_KEY.",
+        );
     }
+
     const response = await client.responses.create({
         model,
         input: messages,
         max_output_tokens: maxTokens,
         store: false,
     });
+
     const output = response.output_text?.trim();
+
     if (!output) {
-        throw new Error(`OpenAI returned an empty response using ${model}.`);
+        throw new Error(
+            `OpenAI returned an empty response using ${model}.`,
+        );
     }
+
     return output;
 }
 
-async function chat(messages: AIMessage[], maxTokens = 512): Promise<string> {
+async function chat(
+    messages: AIMessage[],
+    maxTokens = 512,
+): Promise<string> {
     if (!client) {
-        throw new Error("OpenAI is not configured. Add OPENAI_API_KEY to your environment.");
+        throw new Error(
+            "OpenAI is not configured. Add OPENAI_API_KEY to your environment.",
+        );
     }
+
     try {
-        return await generateWithModel(OPENAI_MODEL, messages, maxTokens);
+        return await generateWithModel(
+            OPENAI_MODEL,
+            messages,
+            maxTokens,
+        );
     } catch (primaryError) {
         const status = getErrorStatus(primaryError);
-        console.error("[HH-AI] Primary model failed:", getErrorMessage(primaryError));
+
+        console.error(
+            "[HH-AI] Primary model failed:",
+            getErrorMessage(primaryError),
+        );
 
         if (status === 401 || status === 403) {
-            throw new Error("OpenAI authentication failed. Check your API key and project permissions.");
+            throw new Error(
+                "OpenAI authentication failed. Check your API key and project permissions.",
+            );
         }
+
         if (status === 400) {
-            throw new Error(`OpenAI request error: ${getErrorMessage(primaryError)}`);
+            throw new Error(
+                `OpenAI request error: ${getErrorMessage(primaryError)}`,
+            );
         }
-        if (!OPENAI_FALLBACK_MODEL || OPENAI_FALLBACK_MODEL === OPENAI_MODEL) {
-            throw new Error(`AI generation failed: ${getErrorMessage(primaryError)}`);
+
+        if (
+            !OPENAI_FALLBACK_MODEL ||
+            OPENAI_FALLBACK_MODEL === OPENAI_MODEL
+        ) {
+            throw new Error(
+                `AI generation failed: ${getErrorMessage(primaryError)}`,
+            );
         }
-        console.warn(`[HH-AI] Switching to fallback model: ${OPENAI_FALLBACK_MODEL}`);
+
+        console.warn(
+            `[HH-AI] Switching to fallback model: ${OPENAI_FALLBACK_MODEL}`,
+        );
+
         try {
-            return await generateWithModel(OPENAI_FALLBACK_MODEL, messages, maxTokens);
+            return await generateWithModel(
+                OPENAI_FALLBACK_MODEL,
+                messages,
+                maxTokens,
+            );
         } catch (fallbackError) {
-            console.error("[HH-AI] Fallback model also failed:", getErrorMessage(fallbackError));
+            console.error(
+                "[HH-AI] Fallback model also failed:",
+                getErrorMessage(fallbackError),
+            );
+
             throw new Error(
                 `AI generation failed. Primary: ${getErrorMessage(primaryError)}. Fallback: ${getErrorMessage(fallbackError)}`,
             );
@@ -154,7 +218,10 @@ async function chat(messages: AIMessage[], maxTokens = 512): Promise<string> {
 // SOCIAL MEDIA POST GENERATION
 // ============================================================================
 
-export async function draftPost(theme: string, tone?: string): Promise<string> {
+export async function draftPost(
+    theme: string,
+    tone?: string,
+): Promise<string> {
     return chat(
         [
             {
@@ -189,7 +256,10 @@ export async function draftPost(theme: string, tone?: string): Promise<string> {
 // SOCIAL MEDIA COMMENT REPLIES
 // ============================================================================
 
-export async function draftReply(message: string, category: string): Promise<string> {
+export async function draftReply(
+    message: string,
+    category: string,
+): Promise<string> {
     return chat(
         [
             {
@@ -227,7 +297,10 @@ export async function draftReply(message: string, category: string): Promise<str
 // SOCIAL MEDIA ANALYTICS INSIGHTS
 // ============================================================================
 
-export async function analyticsInsight(input: { posts: unknown[]; accounts: unknown[] }): Promise<string> {
+export async function analyticsInsight(input: {
+    posts: unknown[];
+    accounts: unknown[];
+}): Promise<string> {
     return chat(
         [
             {
@@ -273,14 +346,13 @@ export interface RawPhotoAnalysis {
     requires_human_review: boolean;
 }
 
-/**
- * Analyze an uploaded original image for a factual social caption.
- * The model must not identify people or invent names, locations, events,
- * beneficiary stories, statistics, or circumstances.
- */
-export async function analyzeRawPhoto(imageUrl: string): Promise<RawPhotoAnalysis> {
+export async function analyzeRawPhoto(
+    imageUrl: string,
+): Promise<RawPhotoAnalysis> {
     if (!client) {
-        throw new Error("OpenAI is not configured. Add OPENAI_API_KEY to your environment.");
+        throw new Error(
+            "OpenAI is not configured. Add OPENAI_API_KEY to your environment.",
+        );
     }
 
     const response = await client.responses.create({
@@ -315,26 +387,52 @@ export async function analyzeRawPhoto(imageUrl: string): Promise<RawPhotoAnalysi
     });
 
     const raw = response.output_text?.trim();
-    if (!raw) throw new Error("AI returned an empty photo analysis.");
 
-    const cleaned = raw.replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, "");
+    if (!raw) {
+        throw new Error("AI returned an empty photo analysis.");
+    }
+
+    const cleaned = raw
+        .replace(/^```(?:json)?\s*/i, "")
+        .replace(/\s*```$/, "");
+
     let parsed: any;
+
     try {
         parsed = JSON.parse(cleaned);
     } catch {
-        throw new Error("AI returned an invalid photo analysis response.");
+        throw new Error(
+            "AI returned an invalid photo analysis response.",
+        );
     }
 
-    const flags = Array.isArray(parsed.sensitive_flags)
-        ? parsed.sensitive_flags.filter((v: unknown) => typeof v === "string").slice(0, 12)
+    const flags: string[] = Array.isArray(parsed.sensitive_flags)
+        ? parsed.sensitive_flags
+            .filter((v: unknown): v is string => typeof v === "string")
+            .slice(0, 12)
         : [];
 
     return {
-        description: typeof parsed.description === "string" ? parsed.description.slice(0, 1500) : "",
-        caption: typeof parsed.caption === "string" ? parsed.caption.slice(0, 5000) : "",
-        alt_text: typeof parsed.alt_text === "string" ? parsed.alt_text.slice(0, 1000) : "",
+        description:
+            typeof parsed.description === "string"
+                ? parsed.description.slice(0, 1500)
+                : "",
+
+        caption:
+            typeof parsed.caption === "string"
+                ? parsed.caption.slice(0, 5000)
+                : "",
+
+        alt_text:
+            typeof parsed.alt_text === "string"
+                ? parsed.alt_text.slice(0, 1000)
+                : "",
+
         sensitive_flags: flags,
-        requires_human_review: Boolean(parsed.requires_human_review) || flags.length > 0,
+
+        requires_human_review:
+            Boolean(parsed.requires_human_review) ||
+            flags.length > 0,
     };
 }
 
@@ -351,6 +449,10 @@ export interface PhotoCandidate {
     ai_sensitive_flags?: string[] | null;
 }
 
+export interface PhotoSelectionOptions {
+    recentlyUsedPhotoIds?: string[];
+}
+
 export interface PhotoSelectionResult {
     photoId: string;
     reason: string;
@@ -358,127 +460,439 @@ export interface PhotoSelectionResult {
     alternativeIds: string[];
 }
 
-/**
- * Given a piece of post content and a list of eligible raw photos, ask the
- * model to select the single best-matching photograph. Deterministic fallback
- * when AI is unavailable (picks the most recently uploaded eligible photo,
- * which is what the caller passes first).
- */
+const MAX_PHOTO_CATALOG_SIZE = 250;
+
+// ============================================================================
+// RANDOM UNUSED PHOTO SELECTION
+// ============================================================================
+
+function selectRandomUnusedPhoto(
+    candidates: PhotoCandidate[],
+    recentlyUsedPhotoIds: string[] = [],
+): PhotoCandidate {
+    const recentIds = new Set<string>(recentlyUsedPhotoIds);
+
+    const unusedCandidates: PhotoCandidate[] = candidates.filter(
+        (photo: PhotoCandidate) => !recentIds.has(photo.id),
+    );
+
+    const pool: PhotoCandidate[] =
+        unusedCandidates.length > 0
+            ? unusedCandidates
+            : candidates;
+
+    return pool[Math.floor(Math.random() * pool.length)];
+}
+
+// ============================================================================
+// ALTERNATIVE PHOTO IDS
+// ============================================================================
+
+function getAlternativePhotoIds(
+    candidates: PhotoCandidate[],
+    selectedId: string,
+    recentlyUsedPhotoIds: string[] = [],
+): string[] {
+    const recentIds = new Set<string>(recentlyUsedPhotoIds);
+
+    const available: PhotoCandidate[] = candidates.filter(
+        (photo: PhotoCandidate) => photo.id !== selectedId,
+    );
+
+    const unused: PhotoCandidate[] = available.filter(
+        (photo: PhotoCandidate) => !recentIds.has(photo.id),
+    );
+
+    const recent: PhotoCandidate[] = available.filter(
+        (photo: PhotoCandidate) => recentIds.has(photo.id),
+    );
+
+    return [...unused, ...recent]
+        .slice(0, 2)
+        .map((photo: PhotoCandidate) => photo.id);
+}
+
+// ============================================================================
+// PREPARE PHOTO CATALOG
+// ============================================================================
+
+function preparePhotoCatalog(
+    candidates: PhotoCandidate[],
+    recentlyUsedPhotoIds: string[],
+) {
+    const recentIds = new Set<string>(recentlyUsedPhotoIds);
+
+    return candidates.map((photo: PhotoCandidate) => ({
+        id: photo.id,
+
+        core_value:
+            photo.core_value || "unspecified",
+
+        caption:
+            (photo.ai_caption || "").slice(0, 300),
+
+        alt_text:
+            (photo.ai_alt_text || "").slice(0, 200),
+
+        description:
+            (photo.ai_description || "").slice(0, 300),
+
+        sensitive_flags:
+            (photo.ai_sensitive_flags || [])
+                .filter((flag: unknown): flag is string =>
+                    typeof flag === "string",
+                )
+                .slice(0, 10),
+
+        recently_used:
+            recentIds.has(photo.id),
+    }));
+}
+
+// ============================================================================
+// AI PHOTO SELECTION FOR FLYERS
+// ============================================================================
+
 export async function selectBestPhotoForContent(
     content: string,
     candidates: PhotoCandidate[],
+    options: PhotoSelectionOptions = {},
 ): Promise<PhotoSelectionResult> {
-    if (candidates.length === 0) {
-        throw new Error("No candidate photos available for selection.");
+    if (!Array.isArray(candidates) || candidates.length === 0) {
+        throw new Error(
+            "No candidate photos available for selection.",
+        );
     }
 
-    if (candidates.length === 1) {
+    const recentlyUsedPhotoIds: string[] =
+        Array.isArray(options.recentlyUsedPhotoIds)
+            ? options.recentlyUsedPhotoIds.filter(
+                (id: unknown): id is string =>
+                    typeof id === "string",
+            )
+            : [];
+
+    // Remove duplicate candidate IDs.
+    const uniqueCandidates: PhotoCandidate[] = [
+        ...new Map<string, PhotoCandidate>(
+            candidates.map(
+                (photo: PhotoCandidate): [string, PhotoCandidate] => [
+                    photo.id,
+                    photo,
+                ],
+            ),
+        ).values(),
+    ];
+
+    if (uniqueCandidates.length === 0) {
+        throw new Error(
+            "No valid photo candidates are available.",
+        );
+    }
+
+    const recentIds = new Set<string>(recentlyUsedPhotoIds);
+
+    // ------------------------------------------------------------------------
+    // SINGLE PHOTO
+    // ------------------------------------------------------------------------
+
+    if (uniqueCandidates.length === 1) {
         return {
-            photoId: candidates[0].id,
-            reason: "Only one eligible photo was available.",
+            photoId: uniqueCandidates[0].id,
+            reason:
+                "Only one eligible Core Values photo was available.",
             confidence: "low",
             alternativeIds: [],
         };
     }
 
+    // ------------------------------------------------------------------------
+    // AI UNAVAILABLE
+    // ------------------------------------------------------------------------
+
     if (!client) {
+        const selected = selectRandomUnusedPhoto(
+            uniqueCandidates,
+            recentlyUsedPhotoIds,
+        );
+
         return {
-            photoId: candidates[0].id,
-            reason: "AI photo selection is not configured. Falling back to the most recent eligible photo.",
+            photoId: selected.id,
+            reason:
+                "Selected randomly from eligible photos to maintain visual variety because AI selection is unavailable.",
             confidence: "low",
-            alternativeIds: candidates.slice(1, 3).map((c) => c.id),
+            alternativeIds: getAlternativePhotoIds(
+                uniqueCandidates,
+                selected.id,
+                recentlyUsedPhotoIds,
+            ),
         };
     }
 
-    const catalog = candidates.map((p) => ({
-        id: p.id,
-        core_value: p.core_value || "unspecified",
-        caption: (p.ai_caption || "").slice(0, 400),
-        alt_text: (p.ai_alt_text || "").slice(0, 300),
-        description: (p.ai_description || "").slice(0, 400),
-        sensitive_flags: p.ai_sensitive_flags ?? [],
-    }));
+    // ------------------------------------------------------------------------
+    // PREPARE CATALOG
+    // ------------------------------------------------------------------------
 
-    const response = await client.responses.create({
-        model: OPENAI_MODEL,
-        input: [
-            {
-                role: "system",
-                content: [
-                    "You are the photo editor for HH Healing Hearts Inc., a nonprofit supporting families in crisis, including people with disabilities.",
-                    "You will be given a social media post's content and a catalog of eligible photographs from the organization's Raw Photo Library.",
-                    "Select the SINGLE photograph that best matches the post's content, tone, and message.",
-                    "",
-                    "SELECTION CRITERIA (in priority order):",
-                    "1. Semantic relevance — does the photo's caption / description / alt_text clearly match the post's subject?",
-                    "2. Core value alignment — does the photo's core_value align with the post's theme? Core values:",
-                    "   - maternal_health_services",
-                    "   - child_nutrition_education",
-                    "   - community_outreach",
-                    "   - women_empowerment",
-                    "3. Emotional tone — does the photo's implied mood fit the post?",
-                    "4. Specificity — prefer photos with rich, accurate metadata over sparse ones.",
-                    "5. Dignity — never select a photo whose sensitive_flags contradict the post's tone or audience.",
-                    "",
-                    "AVOID:",
-                    "- Photos whose content is unrelated or contradictory to the post.",
-                    "- Photos with empty metadata when better-described options exist.",
-                    "- Photos with sensitive_flags that make them unsuitable for the post's context.",
-                    "- Any photo id not present in the catalog.",
-                    "",
-                    "Return ONLY valid JSON with these keys:",
-                    '{ "photoId": "<selected id>", "reason": "<one short sentence>", "confidence": "high|medium|low", "alternativeIds": ["<id1>", "<id2>"] }',
-                    "alternativeIds: up to 2 runner-up ids (may be empty).",
-                    "confidence: 'high' if the match is clearly excellent, 'medium' if reasonable, 'low' if the catalog is sparse or the match is weak.",
-                ].join("\n"),
-            },
-            {
-                role: "user",
-                content:
-                    `POST CONTENT:\n"""${content.trim().slice(0, 3000)}"""\n\n` +
-                    `PHOTO CATALOG (${candidates.length} candidates):\n${JSON.stringify(catalog, null, 2)}\n\n` +
-                    `Select the single best photo for this post.`,
-            },
-        ],
-        max_output_tokens: 400,
-        store: false,
-    });
+    const unusedCandidates: PhotoCandidate[] =
+        uniqueCandidates.filter(
+            (photo: PhotoCandidate) => !recentIds.has(photo.id),
+        );
 
-    const raw = response.output_text?.trim();
-    if (!raw) throw new Error("AI returned an empty photo selection.");
+    const recentlyUsedCandidates: PhotoCandidate[] =
+        uniqueCandidates.filter(
+            (photo: PhotoCandidate) => recentIds.has(photo.id),
+        );
 
-    const cleaned = raw.replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, "");
+    const catalogCandidates: PhotoCandidate[] =
+        uniqueCandidates.length > MAX_PHOTO_CATALOG_SIZE
+            ? [
+                ...unusedCandidates.slice(
+                    0,
+                    MAX_PHOTO_CATALOG_SIZE,
+                ),
+                ...recentlyUsedCandidates.slice(
+                    0,
+                    Math.max(
+                        0,
+                        MAX_PHOTO_CATALOG_SIZE -
+                        Math.min(
+                            MAX_PHOTO_CATALOG_SIZE,
+                            unusedCandidates.length,
+                        ),
+                    ),
+                ),
+            ]
+            : uniqueCandidates;
 
-    let parsed: any;
+    const catalog = preparePhotoCatalog(
+        catalogCandidates,
+        recentlyUsedPhotoIds,
+    );
+
+    // ------------------------------------------------------------------------
+    // AI PHOTO SELECTION
+    // ------------------------------------------------------------------------
+
     try {
-        parsed = JSON.parse(cleaned);
-    } catch {
-        throw new Error("AI returned an invalid photo selection response.");
+        const response = await client.responses.create({
+            model: OPENAI_MODEL,
+
+            input: [
+                {
+                    role: "system",
+
+                    content: [
+                        "You are the professional photo editor for HH Healing Hearts Inc.",
+                        "Your task is to select the most suitable photograph for the supplied flyer content.",
+                        "Evaluate the available photo catalog before selecting an image.",
+                        "Do not automatically select the first photo, newest photo, or a random photo.",
+                        "",
+                        "SELECTION PRIORITIES:",
+                        "1. Subject relevance to the flyer.",
+                        "2. Correct Core Value alignment.",
+                        "3. Visual suitability and composition.",
+                        "4. Emotional tone and dignity.",
+                        "5. Accuracy of photo metadata.",
+                        "6. Avoiding unnecessary repetition.",
+                        "",
+                        "CORE VALUES:",
+                        "- maternal_health_services",
+                        "- child_nutrition_education",
+                        "- community_outreach",
+                        "- women_empowerment",
+                        "",
+                        "PHOTO VARIETY:",
+                        "- recently_used=true means the photo appeared in a recent flyer.",
+                        "- Prefer an equally relevant unused photo.",
+                        "- Do not sacrifice relevance or safety simply to avoid repetition.",
+                        "- A recently used photo is acceptable when it is clearly the best suitable option.",
+                        "",
+                        "SAFETY AND DIGNITY:",
+                        "- Never invent identities, relationships, diagnoses, events, or personal circumstances.",
+                        "- Avoid photographs with sensitive flags that make them unsuitable for the flyer.",
+                        "- Prefer photos that have sufficient descriptive metadata.",
+                        "- Do not use a photograph to imply a medical outcome or beneficiary story that is not documented.",
+                        "",
+                        "Return ONLY valid JSON:",
+                        '{ "photoId": "selected-id", "reason": "short explanation", "confidence": "high|medium|low", "alternativeIds": ["alternative-id-1", "alternative-id-2"] }',
+                        "",
+                        "Every returned ID must exist in the supplied catalog.",
+                        "Never return the selected photo as an alternative.",
+                        "Return no more than two alternatives.",
+                    ].join("\n"),
+                },
+
+                {
+                    role: "user",
+
+                    content:
+                        `FLYER CONTENT:\n${content.trim().slice(0, 3000)}\n\n` +
+                        `PHOTO CATALOG (${catalog.length} photos):\n` +
+                        JSON.stringify(catalog) +
+                        "\n\nCompare the available photographs and select the best suitable image.",
+                },
+            ],
+
+            max_output_tokens: 500,
+            store: false,
+        });
+
+        const raw = response.output_text?.trim();
+
+        if (!raw) {
+            throw new Error(
+                "AI returned an empty photo selection.",
+            );
+        }
+
+        const cleaned = raw
+            .replace(/^```(?:json)?\s*/i, "")
+            .replace(/\s*```$/, "");
+
+        let parsed: any;
+
+        try {
+            parsed = JSON.parse(cleaned);
+        } catch {
+            throw new Error(
+                "AI returned an invalid photo selection response.",
+            );
+        }
+
+        // --------------------------------------------------------------------
+        // VALIDATE SELECTION
+        // --------------------------------------------------------------------
+
+        const validIds = new Set<string>(
+            catalogCandidates.map(
+                (photo: PhotoCandidate) => photo.id,
+            ),
+        );
+
+        const selectedId: string | null =
+            typeof parsed.photoId === "string" &&
+                validIds.has(parsed.photoId)
+                ? parsed.photoId
+                : null;
+
+        if (!selectedId) {
+            throw new Error(
+                "AI selected a photo ID that does not exist in the supplied catalog.",
+            );
+        }
+
+        // --------------------------------------------------------------------
+        // VALIDATE ALTERNATIVES
+        // --------------------------------------------------------------------
+
+        const returnedAlternatives: string[] =
+            Array.isArray(parsed.alternativeIds)
+                ? parsed.alternativeIds.filter(
+                    (id: unknown): id is string =>
+                        typeof id === "string" &&
+                        validIds.has(id) &&
+                        id !== selectedId,
+                )
+                : [];
+
+        const uniqueAlternatives: string[] = [
+            ...new Set<string>(returnedAlternatives),
+        ];
+
+        const unusedAlternatives: string[] =
+            uniqueAlternatives.filter(
+                (id: string) => !recentIds.has(id),
+            );
+
+        const usedAlternatives: string[] =
+            uniqueAlternatives.filter(
+                (id: string) => recentIds.has(id),
+            );
+
+        let alternativeIds: string[] = [
+            ...unusedAlternatives,
+            ...usedAlternatives,
+        ].slice(0, 2);
+
+        if (alternativeIds.length < 2) {
+            const additional = getAlternativePhotoIds(
+                catalogCandidates.filter(
+                    (photo: PhotoCandidate) =>
+                        !alternativeIds.includes(photo.id),
+                ),
+                selectedId,
+                recentlyUsedPhotoIds,
+            );
+
+            alternativeIds = [
+                ...alternativeIds,
+                ...additional,
+            ].slice(0, 2);
+        }
+
+        // --------------------------------------------------------------------
+        // CONFIDENCE
+        // --------------------------------------------------------------------
+
+        const confidence: "high" | "medium" | "low" =
+            parsed.confidence === "high" ||
+                parsed.confidence === "medium" ||
+                parsed.confidence === "low"
+                ? parsed.confidence
+                : "medium";
+
+        const reason =
+            typeof parsed.reason === "string"
+                ? parsed.reason.slice(0, 500)
+                : "Selected as the best available match for the flyer topic.";
+
+        console.log(
+            "[HH-AI PHOTO SELECTION] Photo selected",
+            {
+                selectedPhotoId: selectedId,
+                alternativePhotoIds: alternativeIds,
+                confidence,
+                candidateCount: uniqueCandidates.length,
+                aiComparedCount: catalogCandidates.length,
+                wasRecentlyUsed: recentIds.has(selectedId),
+                reason,
+            },
+        );
+
+        return {
+            photoId: selectedId,
+            reason,
+            confidence,
+            alternativeIds,
+        };
+    } catch (error) {
+        // --------------------------------------------------------------------
+        // FALLBACK
+        // --------------------------------------------------------------------
+
+        console.error(
+            "[HH-AI PHOTO SELECTION] Selection failed:",
+            getErrorMessage(error),
+        );
+
+        const selected = selectRandomUnusedPhoto(
+            uniqueCandidates,
+            recentlyUsedPhotoIds,
+        );
+
+        return {
+            photoId: selected.id,
+
+            reason:
+                "AI selection failed. A different eligible photo was selected to maintain visual variety.",
+
+            confidence: "low",
+
+            alternativeIds: getAlternativePhotoIds(
+                uniqueCandidates,
+                selected.id,
+                recentlyUsedPhotoIds,
+            ),
+        };
     }
-
-    const validIds = new Set(candidates.map((c) => c.id));
-    const selectedId =
-        typeof parsed.photoId === "string" && validIds.has(parsed.photoId) ? parsed.photoId : null;
-
-    if (!selectedId) {
-        throw new Error("AI selected a photo id that does not exist in the catalog.");
-    }
-
-    const alternativeIds = Array.isArray(parsed.alternativeIds)
-        ? parsed.alternativeIds
-            .filter((id: unknown): id is string => typeof id === "string" && validIds.has(id) && id !== selectedId)
-            .slice(0, 2)
-        : [];
-
-    const confidence: "high" | "medium" | "low" =
-        parsed.confidence === "high" || parsed.confidence === "medium" || parsed.confidence === "low"
-            ? parsed.confidence
-            : "medium";
-
-    return {
-        photoId: selectedId,
-        reason: typeof parsed.reason === "string" ? parsed.reason.slice(0, 500) : "",
-        confidence,
-        alternativeIds,
-    };
 }

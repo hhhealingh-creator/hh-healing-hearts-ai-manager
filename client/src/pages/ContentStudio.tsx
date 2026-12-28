@@ -1,4 +1,3 @@
-
 import {
     FormEvent,
     useEffect,
@@ -11,6 +10,93 @@ import {
 import { api } from "../lib/api";
 import { useToast } from "../components/Toast";
 import { Spinner } from "../components/Spinner";
+
+// ─────────────────────────────────────────────────────────────────────────────
+// BRAND LOGO (Healing Hearts Inc)
+// ─────────────────────────────────────────────────────────────────────────────
+
+const HEALING_HEARTS_LOGO_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 500 500" width="500" height="500">
+  <defs>
+    <style>
+      .serif { font-family: Georgia, 'Times New Roman', Times, serif; }
+    </style>
+  </defs>
+  <circle cx="250" cy="250" r="248" fill="#ffffff" />
+  <circle cx="250" cy="250" r="236" fill="#faf6eb" stroke="#d4af37" stroke-width="5" />
+  <!-- Left red arc -->
+  <path d="M 250 34 A 216 216 0 0 0 250 466" fill="none" stroke="#b80000" stroke-width="16" stroke-linecap="butt" />
+  <!-- Right green arc -->
+  <path d="M 250 34 A 216 216 0 0 1 250 466" fill="none" stroke="#4b7a16" stroke-width="16" stroke-linecap="butt" />
+  <!-- Left H -->
+  <text x="136" y="272" text-anchor="middle" class="serif" font-size="168" font-weight="bold" fill="#b80000">H</text>
+  <!-- Right H -->
+  <text x="364" y="272" text-anchor="middle" class="serif" font-size="168" font-weight="bold" fill="#4b7a16">H</text>
+  <!-- Heart left half (red) -->
+  <path d="M 250 252 C 232 218 194 188 194 146 C 194 116 216 98 240 98 C 248 98 250 106 250 118 Z" fill="#b80000" />
+  <!-- Heart right half (green) -->
+  <path d="M 250 252 C 268 218 306 188 306 146 C 306 116 284 98 260 98 C 252 98 250 106 250 118 Z" fill="#4b7a16" />
+  <!-- HEALING HEARTS -->
+  <text x="130" y="316" text-anchor="middle" class="serif" font-size="42" font-weight="bold" fill="#4b7a16" letter-spacing="1">HEALING</text>
+  <text x="372" y="316" text-anchor="middle" class="serif" font-size="42" font-weight="bold" fill="#b80000" letter-spacing="1">HEARTS</text>
+  <!-- INC with lines -->
+  <line x1="74" y1="346" x2="168" y2="346" stroke="#c5a046" stroke-width="2.5" />
+  <text x="250" y="357" text-anchor="middle" class="serif" font-size="32" font-weight="bold" fill="#c5a046" letter-spacing="5">INC</text>
+  <line x1="332" y1="346" x2="426" y2="346" stroke="#c5a046" stroke-width="2.5" />
+  <!-- Tagline -->
+  <text x="250" y="390" text-anchor="middle" class="serif" font-size="18.5" fill="#b89635">Touching Hearts. Transforming Lives. Restoring Hope.</text>
+</svg>`;
+
+const HEALING_HEARTS_LOGO_DATA_URI = `data:image/svg+xml;utf8,${encodeURIComponent(
+    HEALING_HEARTS_LOGO_SVG,
+)}`;
+
+const HEALING_HEARTS_LOGO_DESCRIPTION =
+    "The official Healing Hearts Inc circular emblem logo: a cream (#faf6eb) circle " +
+    "with a thin gold (#d4af37) outer ring and a split inner ring (crimson red #b80000 " +
+    "on the left half, olive green #4b7a16 on the right half). Inside are two large " +
+    "serif 'H' letters (red on left, green on right) joined at the center by a " +
+    "two-tone heart outline (red left curve, green right curve). Below reads " +
+    "'HEALING HEARTS' ('HEALING' in green serif, 'HEARTS' in red serif), " +
+    "'— INC —' in gold serif with flanking horizontal lines, and the tagline " +
+    "'Touching Hearts. Transforming Lives. Restoring Hope.' in gold serif.";
+
+const BRAND_INFO = {
+    name: "Healing Hearts Inc",
+    handle: "healingheartsinc",
+    tagline: "Touching Hearts. Transforming Lives. Restoring Hope.",
+    colors: {
+        red: "#b80000",
+        green: "#4b7a16",
+        gold: "#c5a046",
+        cream: "#faf6eb",
+    },
+};
+
+function HealingHeartsLogo({
+    size = 40,
+    style,
+}: {
+    size?: number | string;
+    style?: CSSProperties;
+}) {
+    return (
+        <img
+            src={HEALING_HEARTS_LOGO_DATA_URI}
+            alt="Healing Hearts Inc logo"
+            width={typeof size === "number" ? size : undefined}
+            height={typeof size === "number" ? size : undefined}
+            style={{
+                width: size,
+                height: size,
+                objectFit: "contain",
+                borderRadius: "50%",
+                flexShrink: 0,
+                background: BRAND_INFO.colors.cream,
+                ...style,
+            }}
+        />
+    );
+}
 
 interface Post {
     id: string;
@@ -41,6 +127,11 @@ interface FlyerPhoto {
     image_url?: string | null;
     photo_url?: string | null;
     signedUrl?: string | null;
+    storage_key?: string | null;
+    consent_confirmed?: boolean;
+    privacy_reviewed?: boolean;
+    approved_for_auto?: boolean;
+    ai_requires_human_review?: boolean;
     [key: string]: unknown;
 }
 
@@ -414,14 +505,14 @@ export function ContentStudio() {
         }
     }
 
-    // Load only photos the backend considers eligible for flyer generation.
+    // Load the complete Raw Photo Library, not only photos already approved.
     async function loadFlyerPhotos() {
         setFlyerPhotosLoading(true);
         setFlyerPhotosError(null);
 
         try {
             const response = await api.get<FlyerPhotosResponse>(
-                "/media/flyer-photos",
+                "/raw-photos",
             );
 
             const photos = Array.isArray(response?.photos)
@@ -622,6 +713,17 @@ export function ContentStudio() {
                 );
                 return;
             }
+
+            if (
+                selectedPhoto.consent_confirmed !== true ||
+                selectedPhoto.privacy_reviewed !== true
+            ) {
+                toast.push(
+                    "This photo is visible but cannot be used yet. Confirm consent and complete the privacy review in the Raw Photo Library first.",
+                    "error",
+                );
+                return;
+            }
         }
 
         setGenerating(imageKind);
@@ -630,10 +732,11 @@ export function ContentStudio() {
             const caption = content.trim();
 
             const logoPlacementInstruction = addLogo
-                ? ` Include the Healing Hearts brand logo on the LEFT side of the ` +
+                ? ` Include the official Healing Hearts Inc brand logo (${HEALING_HEARTS_LOGO_DESCRIPTION}) on the LEFT side of the ` +
                 `composition, clearly visible and professionally aligned. Place it ` +
                 `inside the canvas with comfortable padding; do not put it in the ` +
-                `centre or on the right, and do not crop, stretch, cover or distort it.`
+                `centre or on the right, and do not crop, stretch, cover or distort it. ` +
+                `Use Healing Hearts brand colors (crimson #b80000, olive green #4b7a16, gold #c5a046, cream #faf6eb) harmoniously.`
                 : " Do not add a logo or brand mark.";
 
             const finalPrompt =
@@ -645,7 +748,8 @@ FLYER DESIGN INSTRUCTIONS:
                     `Use the visual description above as the primary visual direction. ` +
                     `Follow the requested subjects, activities, setting, composition, ` +
                     `lighting, mood and visual arrangement. Create a complete, ` +
-                    `professional flyer. Keep all important text, people, logos and ` +
+                    `professional flyer for Healing Hearts Inc ("${BRAND_INFO.tagline}"). ` +
+                    `Keep all important text, people, logos and ` +
                     `objects fully inside the canvas with safe margins. Do not crop ` +
                     `or cut off any important element.` +
                     `${logoPlacementInstruction}
@@ -677,6 +781,12 @@ PHOTO DESIGN INSTRUCTIONS:
                 aspectRatio,
                 addLogo,
                 logoPosition: addLogo ? "left" : undefined,
+                logoUrl: addLogo ? HEALING_HEARTS_LOGO_DATA_URI : undefined,
+                brandLogo: addLogo ? HEALING_HEARTS_LOGO_DATA_URI : undefined,
+                logoDescription: addLogo
+                    ? HEALING_HEARTS_LOGO_DESCRIPTION
+                    : undefined,
+                brand: BRAND_INFO,
 
                 // Actual Raw Photo Library source photo.
                 photoId:
@@ -796,6 +906,19 @@ PHOTO DESIGN INSTRUCTIONS:
                         >
                             Compose
                         </CardTitle>
+
+                        <div
+                            style={{
+                                display: "inline-flex",
+                                alignItems: "center",
+                                gap: ".45rem",
+                            }}
+                        >
+                            <HealingHeartsLogo size={26} />
+                            <span className="small muted">
+                                {BRAND_INFO.name}
+                            </span>
+                        </div>
                     </div>
 
                     <form onSubmit={createPost}>
@@ -821,7 +944,7 @@ PHOTO DESIGN INSTRUCTIONS:
                                         AI theme prompt
                                     </div>
                                     <div className="muted small">
-                                        Draft a caption
+                                        Draft a caption for {BRAND_INFO.name}
                                     </div>
                                 </div>
                             </div>
@@ -848,8 +971,8 @@ PHOTO DESIGN INSTRUCTIONS:
                                 >
                                     <i
                                         className={`bi ${drafting
-                                                ? "bi-hourglass-split"
-                                                : "bi-magic"
+                                            ? "bi-hourglass-split"
+                                            : "bi-magic"
                                             }`}
                                     />
                                     {drafting ? "Drafting…" : "Draft"}
@@ -1024,12 +1147,7 @@ PHOTO DESIGN INSTRUCTIONS:
                                             marginBottom: ".8rem",
                                         }}
                                     >
-                                        <IconBadge
-                                            icon="bi-image"
-                                            color="#0891b2"
-                                            soft="rgba(8,145,178,.12)"
-                                            size={28}
-                                        />
+                                        <HealingHeartsLogo size={34} />
 
                                         <div>
                                             <div
@@ -1042,8 +1160,8 @@ PHOTO DESIGN INSTRUCTIONS:
                                             </div>
 
                                             <div className="muted small">
-                                                On-brand flyers and photos
-                                                with your logo
+                                                On-brand flyers and photos for{" "}
+                                                {BRAND_INFO.name}
                                             </div>
                                         </div>
                                     </div>
@@ -1188,8 +1306,8 @@ PHOTO DESIGN INSTRUCTIONS:
                                             >
                                                 <i
                                                     className={`bi ${k === "flyer"
-                                                            ? "bi-palette"
-                                                            : "bi-camera"
+                                                        ? "bi-palette"
+                                                        : "bi-camera"
                                                         }`}
                                                     style={{ marginRight: ".3rem" }}
                                                 />
@@ -1237,8 +1355,8 @@ PHOTO DESIGN INSTRUCTIONS:
                                                 >
                                                     <i
                                                         className={`bi ${flyerPhotosLoading
-                                                                ? "bi-arrow-repeat ag-spin"
-                                                                : "bi-arrow-clockwise"
+                                                            ? "bi-arrow-repeat ag-spin"
+                                                            : "bi-arrow-clockwise"
                                                             }`}
                                                     />
                                                     {" "}Refresh
@@ -1262,9 +1380,17 @@ PHOTO DESIGN INSTRUCTIONS:
                                                     <option
                                                         key={photo.id}
                                                         value={photo.id}
+                                                        disabled={
+                                                            photo.consent_confirmed !== true ||
+                                                            photo.privacy_reviewed !== true
+                                                        }
                                                     >
                                                         {getFlyerPhotoName(photo)} —{" "}
                                                         {formatCoreValue(photo.core_value)}
+                                                        {photo.consent_confirmed !== true ||
+                                                            photo.privacy_reviewed !== true
+                                                            ? " (consent/privacy review required)"
+                                                            : ""}
                                                     </option>
                                                 ))}
                                             </select>
@@ -1305,11 +1431,9 @@ PHOTO DESIGN INSTRUCTIONS:
                                                         }}
                                                     >
                                                         <i className="bi bi-info-circle" />
-                                                        {" "}No eligible photos are currently
-                                                        available. Upload a photo to the Raw
-                                                        Photo Library, confirm consent and
-                                                        complete the privacy review before
-                                                        using it in a flyer.
+                                                        {" "}No photos are currently saved in
+                                                        the Raw Photo Library. Upload photos
+                                                        from the Core Values Photo Library.
                                                     </div>
                                                 )}
 
@@ -1501,8 +1625,9 @@ PHOTO DESIGN INSTRUCTIONS:
                                         style={{
                                             display: "inline-flex",
                                             alignItems: "center",
-                                            gap: ".4rem",
+                                            gap: ".5rem",
                                             marginBottom: ".7rem",
+                                            cursor: "pointer",
                                         }}
                                     >
                                         <input
@@ -1512,7 +1637,10 @@ PHOTO DESIGN INSTRUCTIONS:
                                                 setAddLogo(e.target.checked)
                                             }
                                         />
-                                        Add Healing Hearts logo on the left side
+                                        <HealingHeartsLogo size={22} />
+                                        <span>
+                                            Add Healing Hearts Inc logo on the left side
+                                        </span>
                                     </label>
 
                                     {/* GENERATE */}
@@ -1541,8 +1669,8 @@ PHOTO DESIGN INSTRUCTIONS:
                                         >
                                             <i
                                                 className={`bi ${generating
-                                                        ? "bi-hourglass-split"
-                                                        : "bi-magic"
+                                                    ? "bi-hourglass-split"
+                                                    : "bi-magic"
                                                     }`}
                                             />
 
@@ -1649,8 +1777,8 @@ PHOTO DESIGN INSTRUCTIONS:
                         >
                             <i
                                 className={`bi ${isBusy
-                                        ? "bi-arrow-repeat ag-spin"
-                                        : "bi-check2-circle"
+                                    ? "bi-arrow-repeat ag-spin"
+                                    : "bi-check2-circle"
                                     }`}
                             />
 
@@ -1966,11 +2094,11 @@ function FacebookPreview({
     return (
         <div style={previewFrame}>
             <div style={previewHeader}>
-                <div style={avatarFb}>Y</div>
+                <HealingHeartsLogo size={36} />
 
                 <div>
                     <div style={{ fontWeight: 600, fontSize: ".85rem" }}>
-                        Your Page
+                        {BRAND_INFO.name}
                     </div>
 
                     <div className="muted small">
@@ -2042,10 +2170,10 @@ function InstagramPreview({
     return (
         <div style={previewFrame}>
             <div style={previewHeader}>
-                <div style={avatarIg}>Y</div>
+                <HealingHeartsLogo size={36} />
 
                 <div style={{ fontWeight: 600, fontSize: ".85rem" }}>
-                    yourpage
+                    {BRAND_INFO.handle}
                 </div>
             </div>
 
@@ -2100,7 +2228,7 @@ function InstagramPreview({
             >
                 {content ? (
                     <>
-                        <strong>yourpage</strong>{" "}
+                        <strong>{BRAND_INFO.handle}</strong>{" "}
                         <span style={{ whiteSpace: "pre-wrap" }}>
                             {content}
                         </span>
@@ -2209,34 +2337,6 @@ const previewHeader: CSSProperties = {
     alignItems: "center",
     gap: ".5rem",
     padding: ".65rem .75rem",
-};
-
-const avatarFb: CSSProperties = {
-    width: 32,
-    height: 32,
-    borderRadius: "50%",
-    background: "linear-gradient(135deg, #1877f2, #6366f1)",
-    color: "#fff",
-    display: "flex",
-    alignItems: "center",
-    justifyContent: "center",
-    fontWeight: 700,
-    fontSize: ".8rem",
-    flexShrink: 0,
-};
-
-const avatarIg: CSSProperties = {
-    width: 32,
-    height: 32,
-    borderRadius: "50%",
-    background: "linear-gradient(135deg, #f58529, #e1306c, #833ab4)",
-    color: "#fff",
-    display: "flex",
-    alignItems: "center",
-    justifyContent: "center",
-    fontWeight: 700,
-    fontSize: ".8rem",
-    flexShrink: 0,
 };
 
 const captionText: CSSProperties = {
