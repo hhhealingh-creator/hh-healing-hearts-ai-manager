@@ -98,39 +98,24 @@ function isValidMonthIndex(monthIndex: number): boolean {
     );
 }
 
-function getEventEndDay(event: HhEvent): number | null {
-    if (event.date === null) {
-        return null;
-    }
-
-    return event.endDate ?? event.date;
-}
-
 /* =========================================================
    EVENT PROGRAM AREA HELPERS
 ========================================================= */
 
 /**
- * Select the primary program area from the actual event mappings.
+ * Get program areas linked to actual calendar events.
  *
- * The monthly calendar's saved programArea must NOT override
- * the program area assigned to a real calendar event.
- *
- * Sorting gives deterministic selection when an event has
- * multiple linked core values.
- *
- * Example:
- * Child Nutrition and Education
- * Community Outreach
- *
- * Primary: Child Nutrition and Education
+ * An event's actual database program-area mapping
+ * takes priority over the monthly default program area.
  */
-function getEventProgramAreas(events: HhEvent[]): ProgramArea[] {
+function getEventProgramAreas(
+    events: HhEvent[]
+): ProgramArea[] {
     return [
         ...new Set(
             events.flatMap((event) =>
                 (event.programAreas ?? []).filter(
-                    (area): area is string =>
+                    (area): area is ProgramArea =>
                         typeof area === "string" &&
                         area.trim().length > 0
                 )
@@ -140,8 +125,7 @@ function getEventProgramAreas(events: HhEvent[]): ProgramArea[] {
 }
 
 /**
- * Use the actual event program area whenever an event exists.
- * Only use the monthly default for ordinary content dates.
+ * Use an actual event program area when an event exists.
  */
 function getScheduledProgramArea(
     events: HhEvent[],
@@ -237,6 +221,13 @@ function buildMonthlyTheme(
             ]
             : ["#HealingHearts", "#CommunitySupport"],
 
+        // Available posting days:
+        // Sunday = 0, Monday = 1, Tuesday = 2,
+        // Wednesday = 3, Thursday = 4,
+        // Friday = 5, Saturday = 6.
+        //
+        // The monthly generator now selects only
+        // one of these days per week for weeks 1-3.
         postDays: [1, 3, 5],
 
         postHour: 10,
@@ -638,45 +629,69 @@ export async function getUpcomingCalendarEvents(
 }
 
 /* =========================================================
-   GET POST SLOTS FOR A MONTH
+   MONTHLY PROGRAM SLOT SELECTION
 
-   Event dates use the actual database event mapping.
-   Regular dates use the saved monthly calendar settings.
+   Selects:
+   - One post in week 1.
+   - One post in week 2.
+   - One post in week 3.
+   - Three different program areas.
+
+   Actual event mappings always take priority.
 ========================================================= */
 
-export async function getPostSlotsForMonth(
+interface MonthlyWeek {
+    start: number;
+    end: number;
+}
+
+const MONTHLY_WEEKS: MonthlyWeek[] = [
+    { start: 1, end: 7 },
+    { start: 8, end: 14 },
+    { start: 15, end: 21 },
+];
+
+function getUnusedProgramArea(
+    areas: ProgramArea[],
+    usedAreas: Set<ProgramArea>
+): ProgramArea | undefined {
+    return areas.find(
+        (area) => !usedAreas.has(area)
+    );
+}
+
+/**
+ * Choose a posting day in a particular week.
+ *
+ * Prefer an actual event date with an unused mapped
+ * program area. If no such event date exists, use
+ * a regular configured posting date.
+ */
+async function selectWeeklySlot(
     year: number,
-    monthIndex: number
-): Promise<PlannedSlot[]> {
-    if (!isValidMonthIndex(monthIndex)) {
-        throw new Error(
-            "Month index must be between 0 and 11."
-        );
-    }
-
-    if (!Number.isInteger(year) || year < 1) {
-        throw new Error("A valid year is required.");
-    }
-
-    const calendar = await getCalendarConfig(year);
-
-    const monthlyTheme = calendar[monthIndex];
-
-    if (!monthlyTheme) {
-        return [];
-    }
-
+    monthIndex: number,
+    week: MonthlyWeek,
+    monthlyTheme: MonthlyTheme,
+    activeAreas: ProgramArea[],
+    usedAreas: Set<ProgramArea>
+): Promise<PlannedSlot | null> {
     const daysInMonth = new Date(
         year,
         monthIndex + 1,
         0
     ).getDate();
 
-    const slots: PlannedSlot[] = [];
+    const today = getTodayDate();
+
+    const candidates: Array<{
+        day: number;
+        events: HhEvent[];
+        eventAreas: ProgramArea[];
+    }> = [];
 
     for (
-        let day = 1;
-        day <= daysInMonth;
+        let day = week.start;
+        day <= Math.min(week.end, daysInMonth);
         day++
     ) {
         const date = new Date(
@@ -693,128 +708,336 @@ export async function getPostSlotsForMonth(
             continue;
         }
 
-        /*
-         * IMPORTANT:
-         * Get the actual event mapped to this date.
-         * Do not use the monthly default when an event exists.
-         */
-        const dailyEvents = await getEventsForDate(
+        const dateString = formatDate(
             year,
             monthIndex,
             day
         );
 
-        /*
-         * Build event details from the database event.
-         */
-        const eventNames = dailyEvents.length > 0
-            ? dailyEvents
-                .map((event) => event.event)
-                .join(" | ")
-            : "Regular content post";
-
-        const eventTheme = dailyEvents.length > 0
-            ? [
-                ...new Set(
-                    dailyEvents
-                        .map((event) => event.theme)
-                        .filter(Boolean)
-                ),
-            ].join(" | ")
-            : null;
-
-        const eventHashtags = dailyEvents.length > 0
-            ? [
-                ...new Set(
-                    dailyEvents.flatMap(
-                        (event) => event.hashtags ?? []
-                    )
-                ),
-            ]
-            : null;
-
-        /*
-         * FIX:
-         * Select program area from the actual event mappings.
-         *
-         * January 1, 2027:
-         * - Child Nutrition and Education
-         * - Community Outreach
-         *
-         * Primary selection:
-         * Child Nutrition and Education
-         *
-         * The saved monthly Women Empowerment setting
-         * will no longer override this event mapping.
-         */
-        const eventProgramArea = getScheduledProgramArea(
-            dailyEvents,
-            monthlyTheme.programArea
-        );
-
-        if (dailyEvents.length > 0) {
-            console.log(
-                "[CALENDAR EVENT PROGRAM MAPPING]",
-                {
-                    date: formatDate(
-                        year,
-                        monthIndex,
-                        day
-                    ),
-
-                    events: dailyEvents.map((event) => ({
-                        event: event.event,
-                        programAreas: event.programAreas,
-                    })),
-
-                    selectedProgramArea: eventProgramArea,
-                }
-            );
+        // Never generate a slot in the past.
+        if (dateString < today) {
+            continue;
         }
 
-        /*
-         * Use UTC when creating the scheduled timestamp.
-         */
-        const scheduledAt = new Date(
-            Date.UTC(
-                year,
-                monthIndex,
-                day,
-                monthlyTheme.postHour,
-                0,
-                0
-            )
+        const events = await getEventsForDate(
+            year,
+            monthIndex,
+            day
         );
 
-        slots.push({
-            date: formatDate(
-                year,
-                monthIndex,
-                day
-            ),
-
+        candidates.push({
             day,
-
-            month: monthlyTheme.month,
-
-            programArea: eventProgramArea,
-
-            theme:
-                eventTheme ??
-                monthlyTheme.dayThemes[
-                String(dayOfWeek)
-                ] ??
-                monthlyTheme.theme,
-
-            event: eventNames,
-
-            hashtags:
-                eventHashtags ??
-                [...monthlyTheme.hashtags],
-
-            scheduledAt: scheduledAt.toISOString(),
+            events,
+            eventAreas: getEventProgramAreas(events),
         });
     }
+
+    if (!candidates.length) {
+        return null;
+    }
+
+    /*
+     * First priority:
+     * Choose an event date whose actual mapped program
+     * area has not already been used this month.
+     */
+    let selectedCandidate = candidates.find(
+        (candidate) =>
+            candidate.eventAreas.some(
+                (area) =>
+                    activeAreas.includes(area) &&
+                    !usedAreas.has(area)
+            )
+    );
+
+    /*
+     * Second priority:
+     * Choose a regular content date.
+     */
+    if (!selectedCandidate) {
+        selectedCandidate = candidates.find(
+            (candidate) =>
+                candidate.events.length === 0 &&
+                Boolean(
+                    getUnusedProgramArea(
+                        activeAreas,
+                        usedAreas
+                    )
+                )
+        );
+    }
+
+    /*
+     * Third priority:
+     * If every available date is an event date,
+     * use another unused area actually linked
+     * to one of those events.
+     */
+    if (!selectedCandidate) {
+        selectedCandidate = candidates.find(
+            (candidate) =>
+                candidate.eventAreas.some(
+                    (area) =>
+                        activeAreas.includes(area) &&
+                        !usedAreas.has(area)
+                )
+        );
+    }
+
+    if (!selectedCandidate) {
+        console.warn(
+            "[MONTHLY PLAN] No unused program area or suitable date found.",
+            {
+                year,
+                monthIndex,
+                week,
+            }
+        );
+
+        return null;
+    }
+
+    const {
+        day,
+        events,
+        eventAreas,
+    } = selectedCandidate;
+
+    let programArea: ProgramArea | undefined;
+
+    if (events.length > 0) {
+        // Never override the actual event mapping.
+        programArea = eventAreas.find(
+            (area) =>
+                activeAreas.includes(area) &&
+                !usedAreas.has(area)
+        );
+    } else {
+        programArea = getUnusedProgramArea(
+            activeAreas,
+            usedAreas
+        );
+    }
+
+    if (!programArea) {
+        return null;
+    }
+
+    usedAreas.add(programArea);
+
+    const date = new Date(
+        year,
+        monthIndex,
+        day
+    );
+
+    const dayOfWeek = date.getDay();
+
+    const eventNames = events.length > 0
+        ? events
+            .map((event) => event.event)
+            .join(" | ")
+        : "Regular content post";
+
+    const eventTheme = events.length > 0
+        ? [
+            ...new Set(
+                events
+                    .map((event) => event.theme)
+                    .filter(Boolean)
+            ),
+        ].join(" | ")
+        : null;
+
+    const eventHashtags = events.length > 0
+        ? [
+            ...new Set(
+                events.flatMap(
+                    (event) => event.hashtags ?? []
+                )
+            ),
+        ]
+        : null;
+
+    const scheduledAt = new Date(
+        Date.UTC(
+            year,
+            monthIndex,
+            day,
+            monthlyTheme.postHour,
+            0,
+            0
+        )
+    );
+
+    return {
+        date: formatDate(
+            year,
+            monthIndex,
+            day
+        ),
+
+        day,
+
+        month: monthlyTheme.month,
+
+        programArea,
+
+        theme:
+            eventTheme ??
+            monthlyTheme.dayThemes[
+            String(dayOfWeek)
+            ] ??
+            monthlyTheme.theme,
+
+        event: eventNames,
+
+        hashtags:
+            eventHashtags ??
+            [...monthlyTheme.hashtags],
+
+        scheduledAt: scheduledAt.toISOString(),
+    };
+}
+
+/* =========================================================
+   GET POST SLOTS FOR A MONTH
+
+   IMPORTANT:
+   The monthly generator now creates a maximum
+   of three planned slots.
+
+   Week 1: One post.
+   Week 2: One post.
+   Week 3: One post.
+
+   Each selected post uses a different active
+   HH program area.
+========================================================= */
+
+export async function getPostSlotsForMonth(
+    year: number,
+    monthIndex: number
+): Promise<PlannedSlot[]> {
+    if (!isValidMonthIndex(monthIndex)) {
+        throw new Error(
+            "Month index must be between 0 and 11."
+        );
+    }
+
+    if (!Number.isInteger(year) || year < 1) {
+        throw new Error("A valid year is required.");
+    }
+
+    const [
+        calendar,
+        activeAreas,
+    ] = await Promise.all([
+        getCalendarConfig(year),
+        getAllCoreValues(),
+    ]);
+
+    const monthlyTheme = calendar[monthIndex];
+
+    if (!monthlyTheme) {
+        return [];
+    }
+
+    const uniqueActiveAreas = [
+        ...new Set(
+            activeAreas.filter(
+                (area) =>
+                    typeof area === "string" &&
+                    area.trim().length > 0
+            )
+        ),
+    ];
+
+    if (uniqueActiveAreas.length < 3) {
+        throw new Error(
+            `Monthly planning requires at least 3 active HH program areas. Found ${uniqueActiveAreas.length}. Please check your active core_values records.`
+        );
+    }
+
+    const slots: PlannedSlot[] = [];
+
+    const usedAreas = new Set<ProgramArea>();
+
+    /*
+     * Rotate program selection between months.
+     * This prevents the same three program areas
+     * from always appearing in the same order.
+     */
+    const rotationStart =
+        (year * 12 + monthIndex) %
+        uniqueActiveAreas.length;
+
+    const rotatedAreas = [
+        ...uniqueActiveAreas.slice(rotationStart),
+        ...uniqueActiveAreas.slice(0, rotationStart),
+    ];
+
+    /*
+     * Use the rotated order for regular content dates.
+     * Event-linked program areas still take priority.
+     */
+    const orderedAreas = rotatedAreas;
+
+    for (
+        let weekIndex = 0;
+        weekIndex < MONTHLY_WEEKS.length;
+        weekIndex++
+    ) {
+        const week = MONTHLY_WEEKS[weekIndex];
+
+        const slot = await selectWeeklySlot(
+            year,
+            monthIndex,
+            week,
+            monthlyTheme,
+            orderedAreas,
+            usedAreas
+        );
+
+        if (!slot) {
+            console.warn(
+                "[MONTHLY PLAN] Week skipped.",
+                {
+                    month: monthlyTheme.month,
+                    week: weekIndex + 1,
+                }
+            );
+
+            continue;
+        }
+
+        slots.push(slot);
+
+        console.log(
+            "[HH MONTHLY PROGRAM PLAN]",
+            {
+                month: monthlyTheme.month,
+                week: weekIndex + 1,
+                date: slot.date,
+                programArea: slot.programArea,
+                event: slot.event,
+                scheduledAt: slot.scheduledAt,
+            }
+        );
+    }
+
+    console.log(
+        "[HH MONTHLY PLAN SUMMARY]",
+        {
+            year,
+            month: monthlyTheme.month,
+            plannedSlots: slots.length,
+            maximumSlots: 3,
+            selectedProgramAreas: slots.map(
+                (slot) => slot.programArea
+            ),
+        }
+    );
 
     return slots;
 }

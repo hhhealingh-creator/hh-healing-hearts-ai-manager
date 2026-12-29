@@ -51,6 +51,9 @@ const PHOTO_SETTINGS_SELECT = [
 const SCHEDULER_INTERVAL_MS = 60 * 60 * 1000;
 const MAX_RECENT_PHOTOS = 100;
 
+const DUPLICATE_INDEX_NAME =
+    "posts_unique_raw_photo_calendar_slot";
+
 const DEFAULT_PLATFORMS: Platform[] = [
     "facebook",
     "instagram",
@@ -60,8 +63,6 @@ const DEFAULT_PLATFORMS: Platform[] = [
 // TYPES
 // ============================================================================
 
-// Core-value keys are maintained in Supabase. Keep this type open so
-// newly added active program areas do not require a code deployment.
 type CoreValue = string;
 
 type Platform = "facebook" | "instagram";
@@ -114,6 +115,60 @@ export interface MonthlyPlanResult {
 }
 
 // ============================================================================
+// DUPLICATE SLOT ERROR
+// ============================================================================
+
+class DuplicateCalendarSlotError extends Error {
+    constructor(scheduledFor: string) {
+        super(
+            `A scheduler post already exists for ${scheduledFor}.`
+        );
+
+        this.name = "DuplicateCalendarSlotError";
+    }
+}
+
+/**
+ * Only treats a database error as a duplicate calendar slot when it
+ * specifically refers to our scheduler unique index.
+ *
+ * Other database errors must still be reported as failures.
+ */
+function isDuplicateCalendarSlotError(
+    error: unknown
+): boolean {
+    const dbError = error as {
+        code?: string;
+        message?: string;
+        details?: string;
+        hint?: string;
+    };
+
+    if (dbError?.code !== "23505") {
+        return false;
+    }
+
+    const errorText = [
+        dbError.message,
+        dbError.details,
+        dbError.hint,
+    ]
+        .filter(Boolean)
+        .join(" ")
+        .toLowerCase();
+
+    return (
+        errorText.includes(
+            DUPLICATE_INDEX_NAME.toLowerCase()
+        ) ||
+        (
+            errorText.includes("scheduled_for") &&
+            errorText.includes("raw_photo")
+        )
+    );
+}
+
+// ============================================================================
 // SCHEDULER STATUS
 // ============================================================================
 
@@ -128,7 +183,7 @@ export function getSchedulerStatus() {
 }
 
 // ============================================================================
-// PROGRAM AREA → RAW PHOTO CORE VALUE (DATABASE-DRIVEN)
+// PROGRAM AREA → RAW PHOTO CORE VALUE
 // ============================================================================
 
 interface CoreValueDatabaseRecord {
@@ -141,9 +196,8 @@ interface CoreValueLookupCache {
     values: Map<string, CoreValue>;
 }
 
-// Core values rarely change. Cache the database lookup briefly so a month
-// containing many posts does not issue the same query for every calendar slot.
 const CORE_VALUE_CACHE_TTL_MS = 5 * 60 * 1000;
+
 let coreValueLookupCache: CoreValueLookupCache | null = null;
 
 function normalizeProgramArea(value: unknown): string {
@@ -183,7 +237,6 @@ async function getCoreValueLookup(): Promise<Map<string, CoreValue>> {
             continue;
         }
 
-        // Accept either the human-readable program-area title or its DB key.
         if (title) {
             values.set(normalizeProgramArea(title), key);
         }
@@ -256,7 +309,7 @@ async function getRecentlyUsedPhotoIds(): Promise<string[]> {
 }
 
 // ============================================================================
-// LOAD ORIGINAL PHOTOGRAPHS FROM RAW PHOTO LIBRARY
+// LOAD ORIGINAL PHOTOGRAPHS
 // ============================================================================
 
 async function getRawPhotoCandidates(
@@ -366,13 +419,69 @@ function normalizeHashtags(
 }
 
 // ============================================================================
-// GENERATE SOCIAL MEDIA CONTENT FROM THE EDITABLE CALENDAR
+// WEEKLY CONTENT ANGLES
+// ============================================================================
+
+interface ContentAngle {
+    name: string;
+    instructions: string;
+}
+
+function getContentAngle(date: Date): ContentAngle {
+    const weekday = date.getUTCDay();
+
+    switch (weekday) {
+        case 1:
+            return {
+                name: "Monday – Awareness and Education",
+                instructions: [
+                    "Focus on explaining an important issue related to the program area.",
+                    "Help readers understand why the topic matters.",
+                    "Use clear, accessible and educational language.",
+                    "Encourage learning and awareness.",
+                ].join(" "),
+            };
+
+        case 3:
+            return {
+                name: "Wednesday – Practical Guidance and Inclusion",
+                instructions: [
+                    "Focus on practical information, helpful guidance or inclusive community action.",
+                    "Explain a positive step families, caregivers or supporters can consider.",
+                    "Keep suggestions realistic and respectful.",
+                    "Do not imply HH has delivered services or activities unless supplied information confirms this.",
+                ].join(" "),
+            };
+
+        case 5:
+            return {
+                name: "Friday – Community Reflection and Engagement",
+                instructions: [
+                    "Focus on community responsibility, encouragement and reflection.",
+                    "Invite readers to share awareness, support inclusion or take a positive action.",
+                    "Use an engaging but non-pressuring call to action.",
+                    "Avoid repeating the same opening or structure used in other weekly posts.",
+                ].join(" "),
+            };
+
+        default:
+            return {
+                name: "Community Information",
+                instructions:
+                    "Create an informative, compassionate post relevant to the program area and monthly theme.",
+            };
+    }
+}
+
+// ============================================================================
+// GENERATE SOCIAL MEDIA CONTENT
 // ============================================================================
 
 async function generatePostContent(
     programArea: string,
     theme: string,
     hashtags: string[],
+    scheduledDate: Date,
     event?: string
 ): Promise<string> {
     const cleanProgramArea =
@@ -386,20 +495,40 @@ async function generatePostContent(
 
     const hashtagList = normalizeHashtags(hashtags);
 
+    const angle = getContentAngle(scheduledDate);
+
+    const dateLabel = new Intl.DateTimeFormat("en-GH", {
+        weekday: "long",
+        day: "numeric",
+        month: "long",
+        year: "numeric",
+        timeZone: "Africa/Accra",
+    }).format(scheduledDate);
+
     const calendarContext = [
         "Organization: HH Healing Hearts Inc.",
         "Tagline: Touching Hearts. Transforming Lives. Restoring Hope.",
+        `Scheduled publishing date: ${dateLabel}`,
+        `Content angle: ${angle.name}`,
         `Program area: ${cleanProgramArea}`,
         `Monthly theme: ${cleanTheme}`,
         cleanEvent ? `Event or observance: ${cleanEvent}` : "",
+        "",
+        "Content direction:",
+        angle.instructions,
+        "",
         "Audience: families, caregivers, community members and supporters.",
         "Tone: warm, respectful, hopeful, compassionate and community-focused.",
         "Write an accurate nonprofit social media post.",
+        "Create a distinct post, not a generic copy of another weekday's post.",
+        "Vary the opening sentence, paragraph structure and call to action.",
         "Do not invent beneficiaries, activities, statistics, dates, partnerships or outcomes.",
         "Do not make unsupported medical claims.",
         "Protect the privacy and dignity of vulnerable people.",
         "Include a natural call to action when appropriate.",
         "Do not claim that HH Healing Hearts has conducted an activity unless the information is supplied.",
+        "Do not invent an event or observance when none is provided.",
+        "Do not include fabricated testimonials or personal stories.",
     ]
         .filter(Boolean)
         .join("\n");
@@ -409,23 +538,65 @@ async function generatePostContent(
     if (aiEnabled()) {
         generatedContent = await draftPost(
             calendarContext,
-            "Professional, compassionate nonprofit communications. Clear, engaging and suitable for Facebook and Instagram."
+            "Professional, compassionate nonprofit communications. Create clear, engaging and accurate Facebook and Instagram content. Follow the specific weekday content angle. Avoid repetitive openings and generic repeated wording."
         );
     }
 
     if (!generatedContent || !generatedContent.trim()) {
-        generatedContent = [
-            "At HH Healing Hearts Inc., we believe every family deserves care, dignity and hope.",
-            "",
-            `This month, our focus is ${cleanProgramArea}: ${cleanTheme}.`,
-            cleanEvent
-                ? `\nAs we recognise ${cleanEvent}, we encourage our community to learn, support and take positive action.`
-                : "",
-            "",
-            "Together, we can touch hearts, transform lives and restore hope.",
-        ]
-            .filter(Boolean)
-            .join("\n");
+        const weekday = scheduledDate.getUTCDay();
+
+        let fallbackContent: string[];
+
+        if (weekday === 1) {
+            fallbackContent = [
+                "Every family deserves access to information, care and opportunities to thrive.",
+                "",
+                `This week, we are highlighting ${cleanProgramArea}.`,
+                `${cleanTheme}.`,
+                "",
+                "Understanding important community issues is a step towards building a more caring and inclusive society.",
+                "",
+                "Let us continue learning, sharing awareness and supporting one another.",
+            ];
+        } else if (weekday === 3) {
+            fallbackContent = [
+                "Small, thoughtful actions can help create more inclusive and supportive communities.",
+                "",
+                `Our focus is ${cleanProgramArea}: ${cleanTheme}.`,
+                "",
+                "Families, caregivers and community members all have a role to play in promoting dignity, care and opportunity.",
+                "",
+                "Let us encourage practical support and make inclusion part of everyday life.",
+            ];
+        } else if (weekday === 5) {
+            fallbackContent = [
+                "A stronger community begins when we look out for one another.",
+                "",
+                `This Friday, we reflect on ${cleanProgramArea}.`,
+                `${cleanTheme}.`,
+                "",
+                "What is one positive action we can take to support families and build hope?",
+                "",
+                "Together, we can touch hearts, transform lives and restore hope.",
+            ];
+        } else {
+            fallbackContent = [
+                "At HH Healing Hearts Inc., we believe every family deserves care, dignity and hope.",
+                "",
+                `Our focus is ${cleanProgramArea}: ${cleanTheme}.`,
+                "",
+                "Together, we can touch hearts, transform lives and restore hope.",
+            ];
+        }
+
+        if (cleanEvent) {
+            fallbackContent.push(
+                "",
+                `As we recognise ${cleanEvent}, we encourage our community to learn, support and take positive action.`
+            );
+        }
+
+        generatedContent = fallbackContent.join("\n");
     }
 
     const contentParts = [
@@ -458,7 +629,7 @@ async function loadPublishingSettings(): Promise<PhotoPublishingSettings> {
 }
 
 // ============================================================================
-// CHECK WHETHER AUTOMATIC PHOTO PUBLISHING IS ENABLED
+// AUTOMATIC PHOTO PUBLISHING
 // ============================================================================
 
 function isAutomaticPhotoPublishingEnabled(
@@ -473,7 +644,7 @@ function isAutomaticPhotoPublishingEnabled(
 }
 
 // ============================================================================
-// ALLOWED AUTOMATIC PUBLISHING PLATFORMS
+// ALLOWED PLATFORMS
 // ============================================================================
 
 function getAllowedPlatforms(
@@ -559,7 +730,7 @@ async function countRawPhotoPostsForDay(
 }
 
 // ============================================================================
-// CHECK FOR EXISTING POSTS IN A CALENDAR SLOT
+// CHECK EXISTING CALENDAR SLOT
 // ============================================================================
 
 async function calendarSlotAlreadyExists(
@@ -751,7 +922,6 @@ async function createCalendarPost(
     photoId: string;
     warning?: string;
 }> {
-    // PlannedSlot.scheduledAt is already an ISO date string.
     const scheduledFor = slot.scheduledAt;
 
     const scheduledDate = new Date(scheduledFor);
@@ -782,6 +952,7 @@ async function createCalendarPost(
         programArea,
         theme,
         hashtags,
+        scheduledDate,
         event
     );
 
@@ -869,6 +1040,10 @@ async function createCalendarPost(
             .single();
 
     if (postError || !post) {
+        if (postError && isDuplicateCalendarSlotError(postError)) {
+            throw new DuplicateCalendarSlotError(scheduledFor);
+        }
+
         throw new Error(
             `Post creation failed: ${postError?.message || "Unknown database error."}`
         );
@@ -915,7 +1090,6 @@ async function createCalendarPost(
 
 // ============================================================================
 // PLAN UPCOMING POSTS
-// Used by the normal hourly scheduler.
 // ============================================================================
 
 export async function planUpcomingPosts(
@@ -944,7 +1118,6 @@ export async function planUpcomingPosts(
     }
 
     for (const slot of slots) {
-        // scheduledAt is a string, not a Date object.
         const scheduledFor = slot.scheduledAt;
 
         try {
@@ -968,6 +1141,15 @@ export async function planUpcomingPosts(
                 errors.push(result.warning);
             }
         } catch (error: any) {
+            if (error instanceof DuplicateCalendarSlotError) {
+                console.log(
+                    "[HH SCHEDULER] Another scheduler instance already created this slot:",
+                    scheduledFor
+                );
+
+                continue;
+            }
+
             const message =
                 error?.message || "Unknown scheduling error.";
 
@@ -993,10 +1175,6 @@ export async function planUpcomingPosts(
 
 // ============================================================================
 // PLAN A SELECTED CALENDAR MONTH
-//
-// This function ONLY creates posts in the database.
-// It NEVER calls publishDuePosts() or runSchedulerTick().
-// Past dates and duplicate slots are counted as skipped.
 // ============================================================================
 
 export async function planCalendarMonth(
@@ -1078,7 +1256,6 @@ export async function planCalendarMonth(
             continue;
         }
 
-        // Past dates must never be created as new scheduled posts.
         if (scheduledDate.getTime() <= now) {
             result.skipped++;
 
@@ -1090,7 +1267,6 @@ export async function planCalendarMonth(
         }
 
         try {
-            // Do not create a second post for an existing slot.
             const exists = await calendarSlotAlreadyExists(
                 scheduledFor
             );
@@ -1131,6 +1307,16 @@ export async function planCalendarMonth(
                 );
             }
         } catch (error: any) {
+            if (error instanceof DuplicateCalendarSlotError) {
+                result.skipped++;
+
+                result.reasons.push(
+                    `Skipped ${scheduledFor}: another scheduler instance created this calendar slot first.`
+                );
+
+                continue;
+            }
+
             const message =
                 error?.message || "Unknown planning error.";
 

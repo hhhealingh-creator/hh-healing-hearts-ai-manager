@@ -9,7 +9,8 @@ import {
 
 import { api, getToken, setToken } from "./api";
 
-export type Role = "admin" | "editor" | "viewer";
+// Only two roles are supported in the application.
+export type Role = "admin" | "editor";
 
 export interface AuthUser {
     id: string;
@@ -41,15 +42,22 @@ interface AuthMeResponse {
 
 const Ctx = createContext<AuthCtx | null>(null);
 
+/**
+ * Normalize roles returned by the backend.
+ * Only admin and editor are accepted.
+ * Unknown or missing roles default to editor.
+ */
 function normalizeRole(role: unknown): Role {
-    if (role === "admin" || role === "editor" || role === "viewer") {
+    if (role === "admin" || role === "editor") {
         return role;
     }
 
-    // Unknown or missing roles never receive elevated permissions.
-    return "viewer";
+    return "editor";
 }
 
+/**
+ * Retrieve the authenticated user's details.
+ */
 async function fetchCurrentUser(): Promise<AuthUser> {
     const response = await api.get<AuthMeResponse>("/auth/me");
 
@@ -69,12 +77,17 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const [user, setUser] = useState<AuthUser | null>(null);
     const [loading, setLoading] = useState(true);
 
+    /**
+     * Restore an existing authenticated session.
+     */
     useEffect(() => {
         let active = true;
 
         async function restoreSession() {
             if (!getToken()) {
-                if (active) setLoading(false);
+                if (active) {
+                    setLoading(false);
+                }
                 return;
             }
 
@@ -104,6 +117,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         };
     }, []);
 
+    /**
+     * Login existing user.
+     */
     const login = async (email: string, password: string) => {
         const response = await api.post<{
             session: {
@@ -130,6 +146,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         }
     };
 
+    /**
+     * Register a new user.
+     */
     const register = async (
         email: string,
         password: string,
@@ -158,7 +177,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         setToken(response.session.access_token);
 
         try {
-            // The database, not the browser, determines the user's role.
+            // The backend/database determines the user's role.
             const currentUser = await fetchCurrentUser();
             setUser(currentUser);
         } catch (error) {
@@ -168,11 +187,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         }
     };
 
+    /**
+     * Logout user and clear local session.
+     */
     const logout = async () => {
         try {
             await api.post("/auth/logout", {});
         } catch {
-            // Clear the local session even if the server logout request fails.
+            // Clear the local session even if server logout fails.
         }
 
         setToken(null);
@@ -194,6 +216,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     );
 }
 
+/**
+ * Access authentication context.
+ */
 export function useAuth() {
     const ctx = useContext(Ctx);
 

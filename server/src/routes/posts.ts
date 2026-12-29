@@ -16,8 +16,6 @@ export const postsRouter = Router();
 |--------------------------------------------------------------------------
 */
 
-// Admin can create scheduled posts.
-// Editors can only create drafts or submit posts for review.
 const adminStatusSchema = z.enum([
     "draft",
     "needs_review",
@@ -69,6 +67,10 @@ const approveSchema = z.object({
 |--------------------------------------------------------------------------
 */
 
+function isAdministrator(role: string | undefined): boolean {
+    return role === "admin";
+}
+
 function isConstraintError(
     err: { message?: string } | null | undefined
 ): boolean {
@@ -97,13 +99,63 @@ function validateScheduledTime(
 
 /*
 |--------------------------------------------------------------------------
+| GET POSTS NEEDING REVIEW
+| GET /api/posts/needs-review
+|--------------------------------------------------------------------------
+|
+| Admin only.
+|
+| Scheduler-created posts may not have created_by populated.
+| This endpoint therefore does not filter by created_by.
+|
+*/
+
+postsRouter.get(
+    "/needs-review",
+    requireAuth,
+    requireRole("admin"),
+    async (_req, res) => {
+        try {
+            const { data, error } = await supabaseAdmin
+                .from("posts")
+                .select("*")
+                .eq("status", "needs_review")
+                .order("created_at", { ascending: false });
+
+            if (error) {
+                console.error(
+                    "[POSTS] Failed to load posts awaiting review:",
+                    error.message
+                );
+
+                return res.status(500).json({
+                    error: "Unable to retrieve posts awaiting review.",
+                    details: error.message,
+                });
+            }
+
+            return res.json(data ?? []);
+        } catch (error: any) {
+            console.error(
+                "[POSTS] Unexpected Needs Review error:",
+                error
+            );
+
+            return res.status(500).json({
+                error: "An unexpected error occurred while loading posts awaiting review.",
+            });
+        }
+    }
+);
+
+/*
+|--------------------------------------------------------------------------
 | GET POSTS
 | GET /api/posts
 |--------------------------------------------------------------------------
 |
 | Admin: sees all posts.
 | Editor: sees their own posts plus scheduled/published content.
-| Viewer: read-only access to published content.
 |
 */
 
@@ -120,12 +172,8 @@ postsRouter.get("/", requireAuth, async (req, res) => {
 
     if (req.user!.role === "editor") {
         query = query.or(
-            `created_by.eq.${req.user!.id},status.in.(scheduled,published,partially_published)`
+            `created_by.eq.${req.user!.id}, status.in.(scheduled, published, partially_published)`
         );
-    }
-
-    if (req.user!.role === "viewer") {
-        query = query.eq("status", "published");
     }
 
     if (status) {
@@ -161,7 +209,7 @@ postsRouter.post(
     requireAuth,
     requireRole("admin", "editor"),
     async (req, res) => {
-        const isAdmin = req.user!.role === "admin";
+        const isAdmin = isAdministrator(req.user!.role);
 
         const parsed = isAdmin
             ? adminCreateSchema.safeParse(req.body)
@@ -176,9 +224,10 @@ postsRouter.post(
 
         const status = parsed.data.status ?? "needs_review";
 
-        const scheduledFor = isAdmin && "scheduled_for" in parsed.data
-            ? parsed.data.scheduled_for
-            : undefined;
+        const scheduledFor =
+            isAdmin && "scheduled_for" in parsed.data
+                ? parsed.data.scheduled_for
+                : undefined;
 
         if (!validateInstagramMedia(
             parsed.data.platforms,
@@ -202,10 +251,7 @@ postsRouter.post(
             media_url: parsed.data.media_url ?? null,
             status,
             scheduled_for: scheduledFor ?? null,
-
-            // Record the authenticated creator.
             created_by: req.user!.id,
-
             published_at: null,
             external_ids: {},
             publish_error: null,
@@ -253,7 +299,7 @@ postsRouter.patch(
     requireAuth,
     requireRole("admin", "editor"),
     async (req, res) => {
-        const isAdmin = req.user!.role === "admin";
+        const isAdmin = isAdministrator(req.user!.role);
 
         const parsed = isAdmin
             ? adminPatchSchema.safeParse(req.body)
@@ -391,6 +437,10 @@ postsRouter.patch(
 | Admin only.
 | Approval moves a post from needs_review to scheduled.
 |
+| Existing scheduled_for is preserved when available.
+| An explicitly supplied scheduled_for takes priority.
+| Posts without a scheduled date are scheduled immediately.
+|
 */
 
 postsRouter.post(
@@ -409,7 +459,7 @@ postsRouter.post(
 
         const { data: existing, error: fetchError } = await supabaseAdmin
             .from("posts")
-            .select("platforms, media_url")
+            .select("platforms, media_url, scheduled_for")
             .eq("id", req.params.id)
             .eq("status", "needs_review")
             .maybeSingle();
@@ -435,7 +485,9 @@ postsRouter.post(
         }
 
         const scheduledFor =
-            parsed.data.scheduled_for ?? new Date().toISOString();
+            parsed.data.scheduled_for ??
+            existing.scheduled_for ??
+            new Date().toISOString();
 
         const { data, error } = await supabaseAdmin
             .from("posts")
