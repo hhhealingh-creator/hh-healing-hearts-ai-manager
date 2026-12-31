@@ -9,10 +9,12 @@ import { Spinner } from "../components/Spinner";
 type Photo = {
     id: string;
     public_url: string;
+    storage_key?: string;
     original_filename: string | null;
     mime_type: string;
     file_size: number;
     status: string;
+    core_value?: string | null;
     ai_description: string | null;
     ai_caption: string | null;
     ai_alt_text: string | null;
@@ -22,6 +24,17 @@ type Photo = {
     privacy_reviewed: boolean;
     approved_for_auto: boolean;
     created_at: string;
+};
+
+type CoreValue = {
+    key: string;
+    title: string;
+};
+
+type CoreValuesResponse = {
+    coreValues?: CoreValue[];
+    directories?: CoreValue[];
+    values?: CoreValue[];
 };
 
 type PublisherSettings = {
@@ -45,15 +58,18 @@ export function RawPhotoPublisher() {
     const isAdmin =
         String(user?.role || "").toLowerCase() === "admin";
 
-    // A stable identity lets the component reload after logout/login.
     const authIdentity = user?.email || user?.display_name || "";
 
     const [photos, setPhotos] = useState<Photo[]>([]);
     const [settings, setSettings] =
         useState<PublisherSettings | null>(null);
 
+    const [coreValues, setCoreValues] = useState<CoreValue[]>([]);
+    const [selectedCoreValue, setSelectedCoreValue] = useState("");
+
     const [loading, setLoading] = useState(true);
     const [loadError, setLoadError] = useState("");
+    const [directoryError, setDirectoryError] = useState("");
 
     const [busyId, setBusyId] = useState<string | null>(null);
     const [uploading, setUploading] = useState(false);
@@ -62,10 +78,71 @@ export function RawPhotoPublisher() {
     const [savingSettings, setSavingSettings] = useState(false);
 
     /**
-     * Load photos and publishing settings from the backend.
+     * Load the active core-value directories.
      *
-     * Photos are retrieved from photo_library through
-     * GET /raw-photos.
+     * The backend reads these from public.core_values.
+     */
+    async function loadCoreValues() {
+        if (!isAdmin) {
+            setCoreValues([]);
+            setSelectedCoreValue("");
+            return;
+        }
+
+        setDirectoryError("");
+
+        try {
+            const result =
+                await api.get<CoreValuesResponse | CoreValue[]>(
+                    "/raw-photos/core-values"
+                );
+
+            let available: CoreValue[] = [];
+
+            if (Array.isArray(result)) {
+                available = result;
+            } else {
+                available =
+                    result.coreValues ||
+                    result.directories ||
+                    result.values ||
+                    [];
+            }
+
+            setCoreValues(available);
+
+            setSelectedCoreValue((current) => {
+                if (
+                    current &&
+                    available.some((item) => item.key === current)
+                ) {
+                    return current;
+                }
+
+                return available[0]?.key || "";
+            });
+
+            if (!available.length) {
+                setDirectoryError(
+                    "No active core-value directories were returned by the server."
+                );
+            }
+        } catch (error: any) {
+            console.error(
+                "[CORE VALUE DIRECTORY LOAD ERROR]",
+                error
+            );
+
+            setDirectoryError(
+                error?.error ||
+                error?.message ||
+                "Unable to load core-value directories."
+            );
+        }
+    }
+
+    /**
+     * Load photos and publisher settings.
      */
     async function load() {
         setLoading(true);
@@ -95,7 +172,6 @@ export function RawPhotoPublisher() {
                 "Unable to load the Original Photo Library.";
 
             setLoadError(message);
-
             toast.push(message, "error");
         } finally {
             setLoading(false);
@@ -103,32 +179,53 @@ export function RawPhotoPublisher() {
     }
 
     /**
-     * Reload the library whenever the authenticated user changes.
-     *
-     * This is important after logout and login because the previous
-     * component only loaded once when it first mounted.
+     * Reload data when the authenticated user changes.
      */
     useEffect(() => {
         if (!authIdentity) {
             setPhotos([]);
             setSettings(null);
+            setCoreValues([]);
+            setSelectedCoreValue("");
             setLoading(false);
             setLoadError("");
+            setDirectoryError("");
             return;
         }
 
         void load();
+        void loadCoreValues();
 
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [authIdentity, user?.role]);
 
     /**
-     * Upload original photos.
+     * Upload original photos into the selected core-value directory.
+     *
+     * IMPORTANT:
+     * This uses /raw-photos/upload instead of /media/upload.
+     * The backend stores the images in RAW_PHOTO_BUCKET.
      */
     async function uploadPhotos(files: FileList | File[]) {
         const selected = Array.from(files);
 
         if (!selected.length) return;
+
+        if (!isAdmin) {
+            toast.push(
+                "Only administrators can upload original photos.",
+                "error"
+            );
+            return;
+        }
+
+        if (!selectedCoreValue) {
+            toast.push(
+                "Please select a core value before uploading photos.",
+                "error"
+            );
+            return;
+        }
 
         if (selected.length > 20) {
             toast.push(
@@ -184,38 +281,39 @@ export function RawPhotoPublisher() {
                 );
 
                 try {
-                    await api.upload<{
-                        url: string;
-                        key: string;
-                        photo: {
-                            id: string;
-                            status: string;
-                        };
-                    }>(
-                        "/media/upload",
+                    await api.upload<Photo>(
+                        "/raw-photos/upload",
                         file,
                         {
                             "x-file-name": encodeURIComponent(
                                 file.name
-                            )
+                            ),
+                            "x-core-value": selectedCoreValue
                         }
                     );
 
                     saved += 1;
                 } catch (error: any) {
+                    console.error(
+                        "[RAW PHOTO UPLOAD ERROR]",
+                        file.name,
+                        error
+                    );
+
                     failures.push(
-                        `${file.name}: ${error?.error || "Upload failed"
+                        `${file.name}: ${error?.error ||
+                        error?.message ||
+                        "Upload failed"
                         }`
                     );
                 }
             }
 
-            // Reload the library after uploads finish.
             await load();
 
             if (saved && !failures.length) {
                 toast.push(
-                    `${saved} original photo(s) uploaded and saved in your photo library.`
+                    `${saved} original photo(s) uploaded successfully.`
                 );
             } else if (saved) {
                 toast.push(
@@ -239,7 +337,6 @@ export function RawPhotoPublisher() {
     ) {
         const files = event.target.files;
 
-        // Reset input so the same file can be selected again.
         event.target.value = "";
 
         if (files) {
@@ -252,6 +349,8 @@ export function RawPhotoPublisher() {
     ) {
         event.preventDefault();
         setIsDragging(false);
+
+        if (!isAdmin) return;
 
         if (event.dataTransfer.files.length) {
             await uploadPhotos(event.dataTransfer.files);
@@ -271,7 +370,6 @@ export function RawPhotoPublisher() {
             );
 
             toast.push("AI photo analysis completed.");
-
             await load();
         } catch (error: any) {
             toast.push(
@@ -299,7 +397,6 @@ export function RawPhotoPublisher() {
             );
 
             await load();
-
             toast.push("Photo review details saved.");
         } catch (error: any) {
             toast.push(
@@ -327,7 +424,6 @@ export function RawPhotoPublisher() {
             );
 
             toast.push(result.message);
-
             await load();
         } catch (error: any) {
             toast.push(
@@ -411,89 +507,180 @@ export function RawPhotoPublisher() {
 
                 <button
                     className="btn"
-                    onClick={() => void load()}
+                    onClick={() => {
+                        void load();
+                        void loadCoreValues();
+                    }}
                     disabled={loading || uploading}
                 >
                     ↻ Refresh library
                 </button>
             </div>
 
-            {/* UPLOAD AREA */}
-            <div
-                className="card"
-                onDragOver={(event) => {
-                    event.preventDefault();
-
-                    if (!uploading) {
-                        setIsDragging(true);
-                    }
-                }}
-                onDragLeave={(event) => {
-                    if (
-                        !event.currentTarget.contains(
-                            event.relatedTarget as Node | null
-                        )
-                    ) {
-                        setIsDragging(false);
-                    }
-                }}
-                onDrop={(event) => void handleDrop(event)}
-                style={{
-                    marginBottom: "1rem",
-                    border: isDragging
-                        ? "2px dashed var(--green, #246b45)"
-                        : "1px dashed var(--line)",
-                    background: isDragging
-                        ? "var(--surface-secondary, #f4f7f4)"
-                        : undefined,
-                    textAlign: "center",
-                    padding: "1.5rem"
-                }}
-            >
+            {/* UPLOAD AREA - ADMIN ONLY */}
+            {isAdmin && (
                 <div
+                    className="card"
+                    onDragOver={(event) => {
+                        event.preventDefault();
+
+                        if (!uploading) {
+                            setIsDragging(true);
+                        }
+                    }}
+                    onDragLeave={(event) => {
+                        if (
+                            !event.currentTarget.contains(
+                                event.relatedTarget as Node | null
+                            )
+                        ) {
+                            setIsDragging(false);
+                        }
+                    }}
+                    onDrop={(event) => void handleDrop(event)}
                     style={{
-                        fontSize: "2rem",
-                        marginBottom: ".35rem"
+                        marginBottom: "1rem",
+                        border: isDragging
+                            ? "2px dashed var(--green, #246b45)"
+                            : "1px dashed var(--line)",
+                        background: isDragging
+                            ? "var(--surface-secondary, #f4f7f4)"
+                            : undefined,
+                        textAlign: "center",
+                        padding: "1.5rem"
                     }}
                 >
-                    ▧
-                </div>
+                    <div
+                        style={{
+                            fontSize: "2rem",
+                            marginBottom: ".35rem"
+                        }}
+                    >
+                        ▧
+                    </div>
 
-                <h3 style={{ margin: ".25rem 0" }}>
-                    Save original photos for future posts
-                </h3>
+                    <h3 style={{ margin: ".25rem 0" }}>
+                        Save original photos for future posts
+                    </h3>
 
-                <p className="muted small">
-                    Choose multiple images or drag and drop
-                    them here. JPG, PNG, WEBP and GIF.
-                    Maximum 10 MB per photo and up to
-                    20 at a time.
-                </p>
+                    <p className="muted small">
+                        Select a core value for your photos.
+                        Each upload will be stored in that
+                        core-value directory.
+                    </p>
 
-                <label
-                    className="btn btn-primary"
-                    style={{
-                        display: "inline-flex",
-                        alignItems: "center",
-                        cursor: uploading ? "wait" : "pointer",
-                        opacity: uploading ? 0.65 : 1
-                    }}
-                >
-                    {uploading
-                        ? "Saving photos…"
-                        : "＋ Choose photos to upload"}
+                    {/* CORE VALUE DIRECTORY SELECTOR */}
+                    <div
+                        style={{
+                            maxWidth: 430,
+                            margin: "1rem auto",
+                            textAlign: "left"
+                        }}
+                    >
+                        <label htmlFor="raw-photo-core-value">
+                            Select core value
+                        </label>
 
-                    <input
-                        type="file"
-                        multiple
-                        accept="image/jpeg,image/png,image/webp,image/gif"
-                        onChange={uploadPhoto}
-                        disabled={uploading}
-                        style={{ display: "none" }}
-                    />
-                </label>
+                        <select
+                            id="raw-photo-core-value"
+                            value={selectedCoreValue}
+                            disabled={
+                                uploading || coreValues.length === 0
+                            }
+                            onChange={(event) =>
+                                setSelectedCoreValue(
+                                    event.target.value
+                                )
+                            }
+                            style={{ width: "100%" }}
+                        >
+                            <option value="">
+                                Select a core value
+                            </option>
 
-                {uploading && (
+                            {coreValues.map((value) => (
+                                <option
+                                    key={value.key}
+                                    value={value.key}
+                                >
+                                    {value.title}
+                                </option>
+                            ))}
+                        </select>
+
+                        {directoryError && (
+                            <p
+                                className="small"
+                                style={{
+                                    color: "#b45309",
+                                    marginTop: ".5rem"
+                                }}
+                            >
+                                {directoryError}
+                            </p>
+                        )}
+
+                        {!directoryError && coreValues.length > 0 && (
+                            <p className="muted small">
+                                Selected directory:{" "}
+                                <strong>
+                                    {selectedCoreValue}
+                                </strong>
+                            </p>
+                        )}
+                    </div>
+
+                    <p className="muted small">
+                        Choose multiple images or drag and drop
+                        them here. JPG, PNG, WEBP and GIF.
+                        Maximum 10 MB per photo and up to
+                        20 at a time.
+                    </p>
+
+                    <label
+                        className="btn btn-primary"
+                        style={{
+                            display: "inline-flex",
+                            alignItems: "center",
+                            cursor: uploading ? "wait" : "pointer",
+                            opacity:
+                                uploading ||
+                                    !selectedCoreValue ||
+                                    coreValues.length === 0
+                                    ? 0.65
+                                    : 1
+                        }}
+                    >
+                        {uploading
+                            ? "Saving photos…"
+                            : "＋ Choose photos to upload"}
+
+                        <input
+                            type="file"
+                            multiple
+                            accept="image/jpeg,image/png,image/webp,image/gif"
+                            onChange={uploadPhoto}
+                            disabled={
+                                uploading ||
+                                !selectedCoreValue ||
+                                coreValues.length === 0
+                            }
+                            style={{ display: "none" }}
+                        />
+                    </label>
+
+                    {uploading && (
+                        <p
+                            className="muted small"
+                            style={{
+                                marginBottom: 0,
+                                marginTop: ".75rem"
+                            }}
+                        >
+                            {uploadProgress}
+                        </p>
+                    )}
+
                     <p
                         className="muted small"
                         style={{
@@ -501,22 +688,26 @@ export function RawPhotoPublisher() {
                             marginTop: ".75rem"
                         }}
                     >
-                        {uploadProgress}
+                        Photos are saved in the Raw Photo
+                        Storage bucket and registered in the
+                        Original Photo Library. Uploading
+                        does not publish them.
                     </p>
-                )}
+                </div>
+            )}
 
-                <p
-                    className="muted small"
-                    style={{
-                        marginBottom: 0,
-                        marginTop: ".75rem"
-                    }}
+            {!isAdmin && (
+                <div
+                    className="card"
+                    style={{ marginBottom: "1rem" }}
                 >
-                    Photos are saved in Supabase Storage
-                    and registered in the Original Photo
-                    Library. Uploading does not publish them.
-                </p>
-            </div>
+                    <p className="muted">
+                        You can view and review available
+                        photos. Only administrators can upload
+                        original photos.
+                    </p>
+                </div>
+            )}
 
             {/* LOAD ERROR */}
             {loadError && (
@@ -555,8 +746,8 @@ export function RawPhotoPublisher() {
 
                         <span
                             className={`pill ${settings.emergency_stop
-                                ? "red"
-                                : "green"
+                                    ? "red"
+                                    : "green"
                                 }`}
                         >
                             {settings.emergency_stop
@@ -623,9 +814,7 @@ export function RawPhotoPublisher() {
                                     setSettings({
                                         ...settings,
                                         photo_max_per_day:
-                                            Number(
-                                                event.target.value
-                                            )
+                                            Number(event.target.value)
                                     })
                                 }
                                 onBlur={() =>
@@ -833,6 +1022,16 @@ export function RawPhotoPublisher() {
                                         display: "block",
                                         background: "var(--cream)"
                                     }}
+                                    onError={(event) => {
+                                        console.error(
+                                            "[PHOTO IMAGE LOAD ERROR]",
+                                            photo.id,
+                                            photo.public_url
+                                        );
+
+                                        event.currentTarget.alt =
+                                            "Image could not be loaded. Check Supabase Storage bucket access.";
+                                    }}
                                 />
 
                                 <div style={{ padding: "1rem" }}>
@@ -851,17 +1050,26 @@ export function RawPhotoPublisher() {
                                         </strong>
 
                                         <span
-                                            className={`pill ${photo.status ===
-                                                "published"
-                                                ? "green"
-                                                : photo.ai_requires_human_review
-                                                    ? "amber"
-                                                    : "gray"
+                                            className={`pill ${photo.status === "published"
+                                                    ? "green"
+                                                    : photo.ai_requires_human_review
+                                                        ? "amber"
+                                                        : "gray"
                                                 }`}
                                         >
                                             {photo.status.replace(/_/g, " ")}
                                         </span>
                                     </div>
+
+                                    {photo.core_value && (
+                                        <p className="muted small">
+                                            Core value:{" "}
+                                            {coreValues.find(
+                                                (value) =>
+                                                    value.key === photo.core_value
+                                            )?.title || photo.core_value}
+                                        </p>
+                                    )}
 
                                     <p className="muted small">
                                         {new Date(
@@ -875,36 +1083,35 @@ export function RawPhotoPublisher() {
                                         </p>
                                     )}
 
-                                    {photo.ai_sensitive_flags?.length >
-                                        0 && (
-                                            <div
+                                    {photo.ai_sensitive_flags?.length > 0 && (
+                                        <div
+                                            style={{
+                                                background: "#FFF1CC",
+                                                borderRadius: 8,
+                                                padding: ".65rem",
+                                                margin: ".65rem 0"
+                                            }}
+                                        >
+                                            <strong>
+                                                Human review required
+                                            </strong>
+
+                                            <ul
                                                 style={{
-                                                    background: "#FFF1CC",
-                                                    borderRadius: 8,
-                                                    padding: ".65rem",
-                                                    margin: ".65rem 0"
+                                                    margin: ".35rem 0 0",
+                                                    paddingLeft: "1.2rem"
                                                 }}
                                             >
-                                                <strong>
-                                                    Human review required
-                                                </strong>
-
-                                                <ul
-                                                    style={{
-                                                        margin: ".35rem 0 0",
-                                                        paddingLeft: "1.2rem"
-                                                    }}
-                                                >
-                                                    {photo.ai_sensitive_flags.map(
-                                                        (flag, index) => (
-                                                            <li key={index}>
-                                                                {flag}
-                                                            </li>
-                                                        )
-                                                    )}
-                                                </ul>
-                                            </div>
-                                        )}
+                                                {photo.ai_sensitive_flags.map(
+                                                    (flag, index) => (
+                                                        <li key={index}>
+                                                            {flag}
+                                                        </li>
+                                                    )
+                                                )}
+                                            </ul>
+                                        </div>
+                                    )}
 
                                     {photo.ai_caption && (
                                         <div className="form-row">
@@ -918,8 +1125,7 @@ export function RawPhotoPublisher() {
                                                 onChange={(event) =>
                                                     setPhotos((current) =>
                                                         current.map((item) =>
-                                                            item.id ===
-                                                                photo.id
+                                                            item.id === photo.id
                                                                 ? {
                                                                     ...item,
                                                                     ai_caption:
@@ -1003,8 +1209,7 @@ export function RawPhotoPublisher() {
                                                             photo.privacy_reviewed
                                                         }
                                                         disabled={
-                                                            busyId ===
-                                                            photo.id
+                                                            busyId === photo.id
                                                         }
                                                         onChange={(event) =>
                                                             void updatePhoto(
@@ -1040,8 +1245,7 @@ export function RawPhotoPublisher() {
                                                             photo.approved_for_auto
                                                         }
                                                         disabled={
-                                                            busyId ===
-                                                            photo.id
+                                                            busyId === photo.id
                                                         }
                                                         onChange={(event) =>
                                                             void updatePhoto(
