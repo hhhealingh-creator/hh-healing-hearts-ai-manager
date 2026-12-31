@@ -113,6 +113,64 @@ function rawImageMiddleware(
 }
 
 /* ------------------------------------------------------------------ */
+/* GET /raw-photos/core-values                                        */
+/* ------------------------------------------------------------------ */
+
+rawPhotosRouter.get(
+    "/core-values",
+    requireAuth,
+    requireRole("admin", "editor", "viewer"),
+    async (_req, res) => {
+        try {
+            const { data, error } = await supabaseAdmin
+                .from("core_values")
+                .select("key,title,description,icon,display_order")
+                .eq("is_active", true)
+                .order("display_order", { ascending: true });
+
+            if (error) {
+                console.error(
+                    "[RAW PHOTOS CORE VALUES ERROR]",
+                    error
+                );
+
+                return res.status(500).json({
+                    error: "Unable to load core value directories.",
+                    details: error.message
+                });
+            }
+
+            const coreValues = (data ?? [])
+                .filter(
+                    (item) =>
+                        typeof item.key === "string" &&
+                        item.key.trim().length > 0
+                )
+                .map((item) => ({
+                    key: item.key.trim(),
+                    title: item.title || item.key.trim(),
+                    description: item.description ?? null,
+                    icon: item.icon ?? null,
+                    display_order: item.display_order ?? null
+                }));
+
+            return res.json({ coreValues });
+        } catch (error: any) {
+            console.error(
+                "GET /raw-photos/core-values error:",
+                error
+            );
+
+            return res.status(500).json({
+                error:
+                    error?.message ||
+                    "Unable to load core value directories."
+            });
+        }
+    }
+);
+
+/* ------------------------------------------------------------------ */
 /* GET /raw-photos                                                     */
 /* ------------------------------------------------------------------ */
 
