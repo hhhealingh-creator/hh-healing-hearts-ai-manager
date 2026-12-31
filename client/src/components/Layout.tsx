@@ -1,3 +1,4 @@
+
 import { useState } from "react";
 import { NavLink, Outlet, useLocation } from "react-router-dom";
 import { useAuth, Role } from "../lib/auth";
@@ -10,7 +11,7 @@ interface NavItem {
     roles: Role[];
 }
 
-const ALL_ROLES: Role[] = ["admin", "editor", "viewer"];
+const ALL_ROLES: Role[] = ["admin", "editor"];
 const ADMIN_EDITOR: Role[] = ["admin", "editor"];
 const ADMIN_ONLY: Role[] = ["admin"];
 
@@ -28,9 +29,9 @@ const NAV: NavItem[] = [
         roles: ADMIN_EDITOR,
     },
     {
-        to: "/upload",
-        label: "Upload Images",
-        icon: "⬆️",
+        to: "/photos",
+        label: "Photo Library",
+        icon: "📷",
         roles: ADMIN_EDITOR,
     },
     {
@@ -38,18 +39,6 @@ const NAV: NavItem[] = [
         label: "Post Needs Review",
         icon: "📋",
         roles: ADMIN_ONLY,
-    },
-    {
-        to: "/photos",
-        label: "Raw Photo Publisher",
-        icon: "📷",
-        roles: ADMIN_EDITOR,
-    },
-    {
-        to: "/core-values-photos",
-        label: "Core Values Photo Library",
-        icon: "🗂️",
-        roles: ADMIN_EDITOR,
     },
     {
         to: "/calendar",
@@ -94,8 +83,6 @@ export function Layout() {
     const [open, setOpen] = useState(false);
     const { pathname } = useLocation();
 
-    // Normalize the role to lowercase so values like "Admin" / "ADMIN"
-    // still match the lowercase Role union.
     const userRole = user?.role
         ? (String(user.role).toLowerCase() as Role)
         : undefined;
@@ -107,11 +94,10 @@ export function Layout() {
     const current = visibleNavigation.find((item) =>
         item.to === "/"
             ? pathname === "/"
-            : pathname === item.to || pathname.startsWith(`${item.to}/`)
+            : pathname === item.to ||
+            pathname.startsWith(`${item.to}/`)
     );
 
-    // While the user object is still loading, avoid rendering an empty sidebar.
-    // (The <Outlet /> is still mounted so the page content is not blocked.)
     const navLoading = !userRole;
 
     return (
@@ -130,7 +116,6 @@ export function Layout() {
                     className="nav"
                     aria-label="Main navigation"
                     style={{
-                        // Make the nav scrollable so long lists are never clipped
                         flex: "1 1 auto",
                         minHeight: 0,
                         overflowY: "auto",
@@ -139,7 +124,10 @@ export function Layout() {
                     {navLoading && (
                         <span
                             className="muted small"
-                            style={{ opacity: 0.7, padding: ".5rem 0" }}
+                            style={{
+                                opacity: 0.7,
+                                padding: ".5rem 0",
+                            }}
                         >
                             Loading…
                         </span>
@@ -185,7 +173,9 @@ export function Layout() {
                             className="hamburger"
                             aria-label="Open menu"
                             aria-expanded={open}
-                            onClick={() => setOpen((previous) => !previous)}
+                            onClick={() =>
+                                setOpen((previous) => !previous)
+                            }
                         >
                             ☰
                         </button>
