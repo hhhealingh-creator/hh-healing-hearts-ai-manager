@@ -118,6 +118,10 @@ export const api = {
     get: <T>(p: string) =>
         request<T>(p, {
             method: "GET",
+            cache: "no-store",
+            headers: {
+                "Cache-Control": "no-cache"
+            }
         }),
 
     post: <T>(p: string, body: unknown) =>

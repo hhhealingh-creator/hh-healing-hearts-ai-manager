@@ -122,11 +122,34 @@ rawPhotosRouter.get(
     requireRole("admin", "editor", "viewer"),
     async (_req, res) => {
         try {
-            const { data, error } = await supabaseAdmin
+            // Do not allow browsers or proxies to reuse an empty/stale directory response.
+            res.set({
+                "Cache-Control": "no-store, no-cache, must-revalidate, proxy-revalidate",
+                "Pragma": "no-cache",
+                "Expires": "0"
+            });
+
+            // Diagnostic logging: never log the service-role key itself.
+            console.log("[CORE VALUES DEBUG]", {
+                supabaseUrl: process.env.SUPABASE_URL,
+                hasServiceKey: Boolean(process.env.SUPABASE_SERVICE_ROLE_KEY)
+            });
+
+            const { data, error, count } = await supabaseAdmin
+                .schema("public")
                 .from("core_values")
-                .select("key,title,description,icon,display_order")
+                .select("key,title,is_active,description,icon,display_order", {
+                    count: "exact"
+                })
                 .eq("is_active", true)
                 .order("display_order", { ascending: true });
+
+            console.log("[CORE VALUES QUERY RESULT]", {
+                count,
+                returnedRows: data?.length,
+                data,
+                error: error?.message
+            });
 
             if (error) {
                 console.error(
