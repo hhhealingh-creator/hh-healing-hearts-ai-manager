@@ -1,7 +1,8 @@
 
 import { supabaseAdmin } from "./supabase.js";
+
 import {
-    getAllCoreValues,
+    getAllCoreValueRecords,
     getAllCalendarEvents,
     getEventsForCalendarMonth,
     getEventsForDate,
@@ -11,8 +12,8 @@ import {
     type ProgramArea,
 } from "./events.js";
 
-export { getAllCoreValues };
-export type { ProgramArea };
+export { getAllCoreValues } from "./events.js";
+export type { ProgramArea } from "./events.js";
 
 /* =========================================================
    CONSTANTS
@@ -65,6 +66,56 @@ export interface CalendarEvent extends HhEvent {
 }
 
 /* =========================================================
+   DATABASE CORE VALUE HELPERS
+========================================================= */
+
+/**
+ * This is the single source of active program areas
+ * for calendar planning.
+ *
+ * Values returned here are database titles, matching
+ * the titles stored in calendar_event_core_values.
+ */
+async function getActiveProgramAreas(): Promise<ProgramArea[]> {
+    const records = await getAllCoreValueRecords();
+
+    const areas = [
+        ...new Set(
+            records
+                .filter(
+                    (record) =>
+                        typeof record.key === "string" &&
+                        record.key.trim().length > 0 &&
+                        typeof record.title === "string" &&
+                        record.title.trim().length > 0
+                )
+                .map((record) => record.title.trim())
+        ),
+    ];
+
+    console.info("[HH CALENDAR] Active database program areas:", {
+        count: areas.length,
+        areas,
+    });
+
+    return areas;
+}
+
+/**
+ * Check the active program areas required for
+ * the three-post monthly schedule.
+ */
+function validateActiveProgramAreas(
+    areas: ProgramArea[]
+): void {
+    if (areas.length < 3) {
+        throw new Error(
+            `Monthly planning requires at least 3 active HH program areas. Found ${areas.length}. Please check the active core_values records and the Supabase project configured on Render.`
+        );
+    }
+}
+
+/* =========================================================
    DATE HELPERS
 ========================================================= */
 
@@ -102,12 +153,6 @@ function isValidMonthIndex(monthIndex: number): boolean {
    EVENT PROGRAM AREA HELPERS
 ========================================================= */
 
-/**
- * Get program areas linked to actual calendar events.
- *
- * An event's actual database program-area mapping
- * takes priority over the monthly default program area.
- */
 function getEventProgramAreas(
     events: HhEvent[]
 ): ProgramArea[] {
@@ -124,9 +169,6 @@ function getEventProgramAreas(
     ].sort((a, b) => a.localeCompare(b));
 }
 
-/**
- * Use an actual event program area when an event exists.
- */
 function getScheduledProgramArea(
     events: HhEvent[],
     monthlyProgramArea: ProgramArea
@@ -221,17 +263,8 @@ function buildMonthlyTheme(
             ]
             : ["#HealingHearts", "#CommunitySupport"],
 
-        // Available posting days:
-        // Sunday = 0, Monday = 1, Tuesday = 2,
-        // Wednesday = 3, Thursday = 4,
-        // Friday = 5, Saturday = 6.
-        //
-        // The monthly generator now selects only
-        // one of these days per week for weeks 1-3.
         postDays: [1, 3, 5],
-
         postHour: 10,
-
         dayThemes: {},
     };
 }
@@ -241,7 +274,7 @@ async function buildDefaultThemes(
 ): Promise<MonthlyTheme[]> {
     const [events, areas, monthNames] = await Promise.all([
         getAllCalendarEvents(year),
-        getAllCoreValues(),
+        getActiveProgramAreas(),
         getCalendarMonthNames(year),
     ]);
 
@@ -375,9 +408,7 @@ function normalizeCalendar(
     }
 
     return defaults.map((defaultTheme) => {
-        const saved = savedByMonth.get(
-            defaultTheme.month
-        );
+        const saved = savedByMonth.get(defaultTheme.month);
 
         return normalizeMonthlyTheme(
             saved,
@@ -396,7 +427,7 @@ export async function getCalendarConfig(
 ): Promise<MonthlyTheme[]> {
     const [defaults, areas] = await Promise.all([
         buildDefaultThemes(year),
-        getAllCoreValues(),
+        getActiveProgramAreas(),
     ]);
 
     const { data, error } = await supabaseAdmin
@@ -429,7 +460,7 @@ export async function saveCalendarConfig(
 
     const [defaults, areas] = await Promise.all([
         buildDefaultThemes(CALENDAR_YEAR),
-        getAllCoreValues(),
+        getActiveProgramAreas(),
     ]);
 
     const normalizedCalendar = normalizeCalendar(
@@ -518,13 +549,9 @@ export async function getCalendarEventsForMonth(
         let schedulingStatus:
             CalendarEvent["schedulingStatus"];
 
-        if (
-            event.dateStatus === "to-be-confirmed"
-        ) {
+        if (event.dateStatus === "to-be-confirmed") {
             schedulingStatus = "date-to-be-confirmed";
-        } else if (
-            event.dateStatus === "tentative"
-        ) {
+        } else if (event.dateStatus === "tentative") {
             schedulingStatus = "tentative";
         } else if (isPast) {
             schedulingStatus = "past";
@@ -568,10 +595,7 @@ export async function getEventsForCalendarMonthOnly(
         );
     }
 
-    return getEventsForCalendarMonth(
-        year,
-        monthIndex
-    );
+    return getEventsForCalendarMonth(year, monthIndex);
 }
 
 export async function getCalendarEventsByProgramArea(
@@ -630,14 +654,6 @@ export async function getUpcomingCalendarEvents(
 
 /* =========================================================
    MONTHLY PROGRAM SLOT SELECTION
-
-   Selects:
-   - One post in week 1.
-   - One post in week 2.
-   - One post in week 3.
-   - Three different program areas.
-
-   Actual event mappings always take priority.
 ========================================================= */
 
 interface MonthlyWeek {
@@ -660,13 +676,6 @@ function getUnusedProgramArea(
     );
 }
 
-/**
- * Choose a posting day in a particular week.
- *
- * Prefer an actual event date with an unused mapped
- * program area. If no such event date exists, use
- * a regular configured posting date.
- */
 async function selectWeeklySlot(
     year: number,
     monthIndex: number,
@@ -676,10 +685,8 @@ async function selectWeeklySlot(
     usedAreas: Set<ProgramArea>
 ): Promise<PlannedSlot | null> {
     const daysInMonth = new Date(
-        year,
-        monthIndex + 1,
-        0
-    ).getDate();
+        Date.UTC(year, monthIndex + 1, 0)
+    ).getUTCDate();
 
     const today = getTodayDate();
 
@@ -695,16 +702,12 @@ async function selectWeeklySlot(
         day++
     ) {
         const date = new Date(
-            year,
-            monthIndex,
-            day
+            Date.UTC(year, monthIndex, day)
         );
 
-        const dayOfWeek = date.getDay();
+        const dayOfWeek = date.getUTCDay();
 
-        if (
-            !monthlyTheme.postDays.includes(dayOfWeek)
-        ) {
+        if (!monthlyTheme.postDays.includes(dayOfWeek)) {
             continue;
         }
 
@@ -714,7 +717,6 @@ async function selectWeeklySlot(
             day
         );
 
-        // Never generate a slot in the past.
         if (dateString < today) {
             continue;
         }
@@ -736,11 +738,6 @@ async function selectWeeklySlot(
         return null;
     }
 
-    /*
-     * First priority:
-     * Choose an event date whose actual mapped program
-     * area has not already been used this month.
-     */
     let selectedCandidate = candidates.find(
         (candidate) =>
             candidate.eventAreas.some(
@@ -750,10 +747,6 @@ async function selectWeeklySlot(
             )
     );
 
-    /*
-     * Second priority:
-     * Choose a regular content date.
-     */
     if (!selectedCandidate) {
         selectedCandidate = candidates.find(
             (candidate) =>
@@ -767,12 +760,6 @@ async function selectWeeklySlot(
         );
     }
 
-    /*
-     * Third priority:
-     * If every available date is an event date,
-     * use another unused area actually linked
-     * to one of those events.
-     */
     if (!selectedCandidate) {
         selectedCandidate = candidates.find(
             (candidate) =>
@@ -806,7 +793,6 @@ async function selectWeeklySlot(
     let programArea: ProgramArea | undefined;
 
     if (events.length > 0) {
-        // Never override the actual event mapping.
         programArea = eventAreas.find(
             (area) =>
                 activeAreas.includes(area) &&
@@ -826,12 +812,10 @@ async function selectWeeklySlot(
     usedAreas.add(programArea);
 
     const date = new Date(
-        year,
-        monthIndex,
-        day
+        Date.UTC(year, monthIndex, day)
     );
 
-    const dayOfWeek = date.getDay();
+    const dayOfWeek = date.getUTCDay();
 
     const eventNames = events.length > 0
         ? events
@@ -871,23 +855,14 @@ async function selectWeeklySlot(
     );
 
     return {
-        date: formatDate(
-            year,
-            monthIndex,
-            day
-        ),
-
+        date: formatDate(year, monthIndex, day),
         day,
-
         month: monthlyTheme.month,
-
         programArea,
 
         theme:
             eventTheme ??
-            monthlyTheme.dayThemes[
-            String(dayOfWeek)
-            ] ??
+            monthlyTheme.dayThemes[String(dayOfWeek)] ??
             monthlyTheme.theme,
 
         event: eventNames,
@@ -902,17 +877,6 @@ async function selectWeeklySlot(
 
 /* =========================================================
    GET POST SLOTS FOR A MONTH
-
-   IMPORTANT:
-   The monthly generator now creates a maximum
-   of three planned slots.
-
-   Week 1: One post.
-   Week 2: One post.
-   Week 3: One post.
-
-   Each selected post uses a different active
-   HH program area.
 ========================================================= */
 
 export async function getPostSlotsForMonth(
@@ -929,13 +893,16 @@ export async function getPostSlotsForMonth(
         throw new Error("A valid year is required.");
     }
 
-    const [
-        calendar,
-        activeAreas,
-    ] = await Promise.all([
-        getCalendarConfig(year),
-        getAllCoreValues(),
-    ]);
+    /*
+     * Load the active database records directly.
+     * Do not use a hard-coded list or event-derived list
+     * for the minimum-three validation.
+     */
+    const activeAreas = await getActiveProgramAreas();
+
+    validateActiveProgramAreas(activeAreas);
+
+    const calendar = await getCalendarConfig(year);
 
     const monthlyTheme = calendar[monthIndex];
 
@@ -943,45 +910,16 @@ export async function getPostSlotsForMonth(
         return [];
     }
 
-    const uniqueActiveAreas = [
-        ...new Set(
-            activeAreas.filter(
-                (area) =>
-                    typeof area === "string" &&
-                    area.trim().length > 0
-            )
-        ),
-    ];
-
-    if (uniqueActiveAreas.length < 3) {
-        throw new Error(
-            `Monthly planning requires at least 3 active HH program areas. Found ${uniqueActiveAreas.length}. Please check your active core_values records.`
-        );
-    }
-
     const slots: PlannedSlot[] = [];
-
     const usedAreas = new Set<ProgramArea>();
 
-    /*
-     * Rotate program selection between months.
-     * This prevents the same three program areas
-     * from always appearing in the same order.
-     */
     const rotationStart =
-        (year * 12 + monthIndex) %
-        uniqueActiveAreas.length;
+        (year * 12 + monthIndex) % activeAreas.length;
 
     const rotatedAreas = [
-        ...uniqueActiveAreas.slice(rotationStart),
-        ...uniqueActiveAreas.slice(0, rotationStart),
+        ...activeAreas.slice(rotationStart),
+        ...activeAreas.slice(0, rotationStart),
     ];
-
-    /*
-     * Use the rotated order for regular content dates.
-     * Event-linked program areas still take priority.
-     */
-    const orderedAreas = rotatedAreas;
 
     for (
         let weekIndex = 0;
@@ -995,7 +933,7 @@ export async function getPostSlotsForMonth(
             monthIndex,
             week,
             monthlyTheme,
-            orderedAreas,
+            rotatedAreas,
             usedAreas
         );
 
@@ -1013,31 +951,27 @@ export async function getPostSlotsForMonth(
 
         slots.push(slot);
 
-        console.log(
-            "[HH MONTHLY PROGRAM PLAN]",
-            {
-                month: monthlyTheme.month,
-                week: weekIndex + 1,
-                date: slot.date,
-                programArea: slot.programArea,
-                event: slot.event,
-                scheduledAt: slot.scheduledAt,
-            }
-        );
+        console.info("[HH MONTHLY PROGRAM PLAN]", {
+            month: monthlyTheme.month,
+            week: weekIndex + 1,
+            date: slot.date,
+            programArea: slot.programArea,
+            event: slot.event,
+            scheduledAt: slot.scheduledAt,
+        });
     }
 
-    console.log(
-        "[HH MONTHLY PLAN SUMMARY]",
-        {
-            year,
-            month: monthlyTheme.month,
-            plannedSlots: slots.length,
-            maximumSlots: 3,
-            selectedProgramAreas: slots.map(
-                (slot) => slot.programArea
-            ),
-        }
-    );
+    console.info("[HH MONTHLY PLAN SUMMARY]", {
+        year,
+        month: monthlyTheme.month,
+        activeProgramAreaCount: activeAreas.length,
+        activeProgramAreas: activeAreas,
+        plannedSlots: slots.length,
+        maximumSlots: 3,
+        selectedProgramAreas: slots.map(
+            (slot) => slot.programArea
+        ),
+    });
 
     return slots;
 }
