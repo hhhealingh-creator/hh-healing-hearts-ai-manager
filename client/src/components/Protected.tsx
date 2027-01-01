@@ -9,7 +9,7 @@ function getHomePath(role: Role): string {
             return "/";
         case "editor":
             return "/content";
-        case "viewer":
+
         default:
             return "/analytics";
     }

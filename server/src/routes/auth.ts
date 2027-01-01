@@ -77,7 +77,24 @@ authRouter.get("/me", requireAuth, async (req, res) => {
 });
 
 authRouter.post("/logout", requireAuth, async (req, res) => {
-    const token = req.accessToken!;
-    await supabaseAdmin.auth.admin.signOut(token).catch(() => { });
-    res.json({ ok: true });
+    try {
+        const token = req.accessToken!;
+
+        const { error } = await supabaseAdmin.auth.admin.signOut(
+            token,
+            "local"
+        );
+
+        if (error) {
+            console.error("[LOGOUT ERROR]", error.message);
+        }
+
+        return res.json({ ok: true });
+    } catch (error) {
+        console.error("[LOGOUT ERROR]", error);
+
+        return res.status(500).json({
+            error: "Unable to complete logout."
+        });
+    }
 });
