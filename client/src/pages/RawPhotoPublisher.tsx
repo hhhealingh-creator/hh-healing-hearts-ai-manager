@@ -29,12 +29,13 @@ type Photo = {
 type CoreValue = {
     key: string;
     title: string;
+    description?: string | null;
+    icon?: string | null;
+    display_order?: number;
 };
 
 type CoreValuesResponse = {
-    coreValues?: CoreValue[];
-    directories?: CoreValue[];
-    values?: CoreValue[];
+    coreValues: CoreValue[];
 };
 
 type PublisherSettings = {
@@ -66,6 +67,7 @@ export function RawPhotoPublisher() {
 
     const [coreValues, setCoreValues] = useState<CoreValue[]>([]);
     const [selectedCoreValue, setSelectedCoreValue] = useState("");
+    const [loadingCoreValues, setLoadingCoreValues] = useState(true);
 
     const [loading, setLoading] = useState(true);
     const [loadError, setLoadError] = useState("");
@@ -78,43 +80,64 @@ export function RawPhotoPublisher() {
     const [savingSettings, setSavingSettings] = useState(false);
 
     /**
-     * Load the active core-value directories.
+     * Load active core values directly from the backend.
      *
-     * The backend reads these from public.core_values.
+     * The backend endpoint must return:
+     * {
+     *   "coreValues": [
+     *     { "key": "maternal_health_services", "title": "Maternal Health Services" }
+     *   ]
+     * }
+     *
+     * The backend obtains these values from public.core_values.
+     * No core-value names are hardcoded in this component.
      */
     async function loadCoreValues() {
         if (!isAdmin) {
             setCoreValues([]);
             setSelectedCoreValue("");
+            setDirectoryError("");
+            setLoadingCoreValues(false);
             return;
         }
 
+        setLoadingCoreValues(true);
         setDirectoryError("");
 
         try {
-            const result =
-                await api.get<CoreValuesResponse | CoreValue[]>(
-                    "/raw-photos/core-values"
+            const result = await api.get<CoreValuesResponse>(
+                "/raw-photos/core-values"
+            );
+
+            if (
+                !result ||
+                !Array.isArray(result.coreValues)
+            ) {
+                throw new Error(
+                    "The server returned an invalid core-value response. Expected a coreValues array."
                 );
-
-            let available: CoreValue[] = [];
-
-            if (Array.isArray(result)) {
-                available = result;
-            } else {
-                available =
-                    result.coreValues ||
-                    result.directories ||
-                    result.values ||
-                    [];
             }
+
+            // Keep only valid entries returned by the database.
+            const available = result.coreValues.filter(
+                (item): item is CoreValue =>
+                    Boolean(
+                        item &&
+                        typeof item.key === "string" &&
+                        item.key.trim() &&
+                        typeof item.title === "string" &&
+                        item.title.trim()
+                    )
+            );
 
             setCoreValues(available);
 
             setSelectedCoreValue((current) => {
                 if (
                     current &&
-                    available.some((item) => item.key === current)
+                    available.some(
+                        (item) => item.key === current
+                    )
                 ) {
                     return current;
                 }
@@ -122,22 +145,28 @@ export function RawPhotoPublisher() {
                 return available[0]?.key || "";
             });
 
-            if (!available.length) {
+            if (available.length === 0) {
                 setDirectoryError(
-                    "No active core-value directories were returned by the server."
+                    "No active core values were returned from Supabase. Check the core_values table and make sure its records have is_active set to true."
                 );
             }
         } catch (error: any) {
             console.error(
-                "[CORE VALUE DIRECTORY LOAD ERROR]",
+                "[SUPABASE CORE VALUES ERROR]",
                 error
             );
 
-            setDirectoryError(
+            setCoreValues([]);
+            setSelectedCoreValue("");
+
+            const message =
                 error?.error ||
                 error?.message ||
-                "Unable to load core-value directories."
-            );
+                "Unable to retrieve core values from Supabase.";
+
+            setDirectoryError(message);
+        } finally {
+            setLoadingCoreValues(false);
         }
     }
 
@@ -152,7 +181,10 @@ export function RawPhotoPublisher() {
             const result =
                 await api.get<ResponseData>("/raw-photos");
 
-            if (!result || !Array.isArray(result.photos)) {
+            if (
+                !result ||
+                !Array.isArray(result.photos)
+            ) {
                 throw new Error(
                     "The server returned an invalid photo library response."
                 );
@@ -188,6 +220,7 @@ export function RawPhotoPublisher() {
             setCoreValues([]);
             setSelectedCoreValue("");
             setLoading(false);
+            setLoadingCoreValues(false);
             setLoadError("");
             setDirectoryError("");
             return;
@@ -202,9 +235,8 @@ export function RawPhotoPublisher() {
     /**
      * Upload original photos into the selected core-value directory.
      *
-     * IMPORTANT:
-     * This uses /raw-photos/upload instead of /media/upload.
-     * The backend stores the images in RAW_PHOTO_BUCKET.
+     * Uses /raw-photos/upload.
+     * The backend stores images in RAW_PHOTO_BUCKET.
      */
     async function uploadPhotos(files: FileList | File[]) {
         const selected = Array.from(files);
@@ -219,9 +251,22 @@ export function RawPhotoPublisher() {
             return;
         }
 
-        if (!selectedCoreValue) {
+        if (loadingCoreValues) {
             toast.push(
-                "Please select a core value before uploading photos.",
+                "Core-value directories are still loading. Please wait.",
+                "error"
+            );
+            return;
+        }
+
+        if (
+            !selectedCoreValue ||
+            !coreValues.some(
+                (value) => value.key === selectedCoreValue
+            )
+        ) {
+            toast.push(
+                "Please select a valid active core value before uploading photos.",
                 "error"
             );
             return;
@@ -585,7 +630,9 @@ export function RawPhotoPublisher() {
                             id="raw-photo-core-value"
                             value={selectedCoreValue}
                             disabled={
-                                uploading || coreValues.length === 0
+                                loadingCoreValues ||
+                                uploading ||
+                                coreValues.length === 0
                             }
                             onChange={(event) =>
                                 setSelectedCoreValue(
@@ -595,7 +642,9 @@ export function RawPhotoPublisher() {
                             style={{ width: "100%" }}
                         >
                             <option value="">
-                                Select a core value
+                                {loadingCoreValues
+                                    ? "Loading core values..."
+                                    : "Select a core value"}
                             </option>
 
                             {coreValues.map((value) => (
@@ -608,26 +657,62 @@ export function RawPhotoPublisher() {
                             ))}
                         </select>
 
-                        {directoryError && (
-                            <p
-                                className="small"
-                                style={{
-                                    color: "#b45309",
-                                    marginTop: ".5rem"
-                                }}
-                            >
-                                {directoryError}
+                        {loadingCoreValues && (
+                            <p className="muted small">
+                                Retrieving active core values from Supabase...
                             </p>
                         )}
 
-                        {!directoryError && coreValues.length > 0 && (
-                            <p className="muted small">
-                                Selected directory:{" "}
+                        {directoryError && (
+                            <div
+                                style={{
+                                    border: "1px solid #e0a44b",
+                                    background: "#fff8e8",
+                                    color: "#92400e",
+                                    borderRadius: 8,
+                                    padding: ".75rem",
+                                    marginTop: ".65rem"
+                                }}
+                            >
                                 <strong>
-                                    {selectedCoreValue}
+                                    Core-value directories unavailable
                                 </strong>
-                            </p>
+
+                                <p
+                                    className="small"
+                                    style={{ margin: ".35rem 0" }}
+                                >
+                                    {directoryError}
+                                </p>
+
+                                <button
+                                    type="button"
+                                    className="btn-sm"
+                                    onClick={() =>
+                                        void loadCoreValues()
+                                    }
+                                    disabled={loadingCoreValues}
+                                >
+                                    {loadingCoreValues
+                                        ? "Loading..."
+                                        : "Retry loading core values"}
+                                </button>
+                            </div>
                         )}
+
+                        {!directoryError &&
+                            !loadingCoreValues &&
+                            coreValues.length > 0 && (
+                                <p className="muted small">
+                                    Selected directory:{" "}
+                                    <strong>
+                                        {coreValues.find(
+                                            (value) =>
+                                                value.key === selectedCoreValue
+                                        )?.title || "None selected"}
+                                    </strong>
+                                </p>
+                            )}
                     </div>
 
                     <p className="muted small">
@@ -637,23 +722,35 @@ export function RawPhotoPublisher() {
                         20 at a time.
                     </p>
 
+                    {/* PHOTO UPLOAD CONTROL */}
                     <label
                         className="btn btn-primary"
                         style={{
                             display: "inline-flex",
                             alignItems: "center",
-                            cursor: uploading ? "wait" : "pointer",
-                            opacity:
+                            cursor:
                                 uploading ||
+                                    loadingCoreValues ||
                                     !selectedCoreValue ||
                                     coreValues.length === 0
-                                    ? 0.65
+                                    ? "not-allowed"
+                                    : "pointer",
+                            opacity:
+                                uploading ||
+                                    loadingCoreValues ||
+                                    !selectedCoreValue ||
+                                    coreValues.length === 0
+                                    ? 0.55
                                     : 1
                         }}
                     >
                         {uploading
-                            ? "Saving photos…"
-                            : "＋ Choose photos to upload"}
+                            ? "Saving photos..."
+                            : loadingCoreValues
+                                ? "Loading directories..."
+                                : !selectedCoreValue
+                                    ? "Select a core value first"
+                                    : "＋ Choose photos to upload"}
 
                         <input
                             type="file"
@@ -662,6 +759,7 @@ export function RawPhotoPublisher() {
                             onChange={uploadPhoto}
                             disabled={
                                 uploading ||
+                                loadingCoreValues ||
                                 !selectedCoreValue ||
                                 coreValues.length === 0
                             }
@@ -888,8 +986,7 @@ export function RawPhotoPublisher() {
                                             ]
                                             : settings.photo_auto_publish_platforms.filter(
                                                 (platform) =>
-                                                    platform !==
-                                                    "facebook"
+                                                    platform !== "facebook"
                                             );
 
                                     void saveSettings({
@@ -928,8 +1025,7 @@ export function RawPhotoPublisher() {
                                             ]
                                             : settings.photo_auto_publish_platforms.filter(
                                                 (platform) =>
-                                                    platform !==
-                                                    "instagram"
+                                                    platform !== "instagram"
                                             );
 
                                     if (!next.length) {
@@ -1290,7 +1386,7 @@ export function RawPhotoPublisher() {
                                             }
                                         >
                                             {busyId === photo.id
-                                                ? "Working…"
+                                                ? "Working..."
                                                 : photo.ai_caption
                                                     ? "Re-analyze"
                                                     : "Analyze with AI"}
